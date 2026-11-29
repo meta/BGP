@@ -1174,6 +1174,7 @@ TBgpSession PeerManagerBase::getSessionInfo(
     tBgpSession.eor_sent() = false;
   }
   tBgpSession.description() = peerInfo->peeringParams.description;
+  tBgpSession.vrf_id() = static_cast<int32_t>(peerInfo->peeringParams.vrfId);
   return tBgpSession;
 }
 

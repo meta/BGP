@@ -1548,6 +1548,9 @@ TEST_F(PeerManagerTestFixture, GetSessionInfoStaticPeerTest) {
             tBgpSession3.description(),
             kDescription1); // staticPeer1_ (remote peerAddr is kPeerAddr3) has
                             // the description
+        EXPECT_EQ(
+            static_cast<int32_t>(fboss::kDefaultVrf),
+            tBgpSession3.vrf_id().value());
         EXPECT_GE(tBgpSession3.uptime(), kUptime.count());
         EXPECT_EQ(tBgpSession3.num_resets(), kNumReset);
         EXPECT_GE(

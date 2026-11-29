@@ -18,6 +18,8 @@
 #include <gtest/gtest.h>
 
 #define RibBase_TEST_FRIENDS                                                   \
+  FRIEND_TEST(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf);        \
+  FRIEND_TEST(RibFixture, FibInVrfSupportRunsInitialPathComputation);          \
   FRIEND_TEST(RibFixture, EorSentInitializationEvent);                         \
   FRIEND_TEST(RibFixture, GetRibEntries);                                      \
   FRIEND_TEST(RibFixture, LocalRouteIgpCostSerialization);                     \
@@ -354,6 +356,136 @@ TEST_F(RibFixture, RibOutMessageCarriesDefaultVrfId) {
   msg = folly::coro::blockingWait(ribOutQ_.pop());
   EXPECT_EQ(fboss::kDefaultVrf, msg.vrfId);
   ASSERT_TRUE(std::holds_alternative<RibOutWithdrawal>(msg.payload));
+}
+
+TEST_F(RibFixture, AddDeleteRoutesInVrf) {
+  constexpr VrfId kTenantVrf{7};
+  const BgpPeerId localPeer{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId};
+  const auto& updatedAttr = attrHighLocalPref_;
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    auto& vrf = rib_->createVrf(kTenantVrf);
+    auto expectAttrs = [&](const folly::CIDRNetwork& prefix,
+                           const BgpPath& attrs) {
+      auto entry = vrf.ribEntries().find(prefix);
+      ASSERT_NE(vrf.ribEntries().end(), entry);
+      auto path = entry->second.getRouteInfo(localPeer, kDefaultPathID);
+      ASSERT_NE(nullptr, path);
+      EXPECT_EQ(attrs, *path->attrs);
+    };
+
+    rib_->addRoutesInVrf(
+        kTenantVrf,
+        {{attr_, {kV4Prefix1, kV4Prefix2}}, {updatedAttr, {kV4Prefix4}}});
+    expectAttrs(kV4Prefix1, *attr_);
+    expectAttrs(kV4Prefix2, *attr_);
+    expectAttrs(kV4Prefix4, *updatedAttr);
+    // The routes belong to the tenant VRF only.
+    const auto& defaultEntries =
+        rib_->findVrf(fboss::kDefaultVrf)->ribEntries();
+    EXPECT_EQ(0, defaultEntries.count(kV4Prefix1));
+    EXPECT_EQ(0, defaultEntries.count(kV4Prefix2));
+    EXPECT_EQ(0, defaultEntries.count(kV4Prefix4));
+
+    // Adding a route again replaces its attributes.
+    rib_->addRoutesInVrf(kTenantVrf, {{updatedAttr, {kV4Prefix1}}});
+    expectAttrs(kV4Prefix1, *updatedAttr);
+    expectAttrs(kV4Prefix2, *attr_);
+
+    // A null path rejects the whole batch.
+    EXPECT_THROW(
+        rib_->addRoutesInVrf(
+            kTenantVrf, {{attr_, {kV4Prefix1}}, {nullptr, {kV4Prefix3}}}),
+        std::invalid_argument);
+    expectAttrs(kV4Prefix1, *updatedAttr);
+    EXPECT_EQ(0, vrf.ribEntries().count(kV4Prefix3));
+
+    // A prefix under multiple paths rejects the whole batch.
+    EXPECT_THROW(
+        rib_->addRoutesInVrf(
+            kTenantVrf,
+            {{attr_, {kV4Prefix1, kV4Prefix3}}, {updatedAttr, {kV4Prefix1}}}),
+        std::invalid_argument);
+    expectAttrs(kV4Prefix1, *updatedAttr);
+    EXPECT_EQ(0, vrf.ribEntries().count(kV4Prefix3));
+
+    // Absent routes in a delete are skipped.
+    rib_->deleteRoutesInVrf(kTenantVrf, {kV4Prefix1, kV4Prefix4, kV4Prefix3});
+    EXPECT_EQ(0, vrf.ribEntries().count(kV4Prefix1));
+    EXPECT_EQ(0, vrf.ribEntries().count(kV4Prefix4));
+    expectAttrs(kV4Prefix2, *attr_);
+    EXPECT_NO_THROW(rib_->deleteRoutesInVrf(kTenantVrf, {kV4Prefix1}));
+  });
+}
+
+TEST_F(RibFixture, NonDefaultVrfIsNotProgrammedWithoutFibInVrf) {
+  constexpr VrfId kTenantVrf{7};
+  auto fibFuture = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    ASSERT_FALSE(rib_->isFibInVrfSupported());
+    auto& vrf = rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(kTenantVrf, {{attr_, {kV4Prefix1}}});
+    EXPECT_FALSE(vrf.ribEoRReceived());
+    EXPECT_FALSE(vrf.pendingInitialPathComputation());
+  });
+
+  EXPECT_FALSE(fibFuture.isReady());
+}
+
+TEST_F(RibFixture, FibInVrfSupportRunsInitialPathComputation) {
+  constexpr VrfId kTenantVrf{7};
+  auto fibFuture = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    rib_->fibInVrfSupported_ = true;
+    auto& vrf = rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(kTenantVrf, {{attr_, {kV4Prefix1}}});
+    EXPECT_FALSE(vrf.ribEoRReceived());
+  });
+
+  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [&]() { EXPECT_TRUE(rib_->findVrf(kTenantVrf)->ribEoRReceived()); });
+}
+
+TEST_F(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf) {
+  constexpr VrfId kTenantVrf{7};
+  constexpr VrfId kBgpTenantVrf{8};
+  auto advertise = [&](VrfId vrfId) {
+    rib_->createVrf(vrfId);
+    rib_->handleFibProgrammedMessage(
+        Fib::FibProgrammedMessage(vrfId, {}, true /* isSync */));
+  };
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    ASSERT_FALSE(rib_->isBgpInVrfSupported());
+    advertise(kTenantVrf);
+  });
+  EXPECT_EQ(0, ribOutQ_.size());
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    rib_->bgpInVrfSupported_ = true;
+    advertise(kBgpTenantVrf);
+  });
+  auto msg = folly::coro::blockingWait(ribOutQ_.pop());
+  EXPECT_EQ(kBgpTenantVrf, msg.vrfId);
+  EXPECT_TRUE(std::holds_alternative<RibInitialAnnouncementStart>(msg.payload));
+  msg = folly::coro::blockingWait(ribOutQ_.pop());
+  EXPECT_EQ(kBgpTenantVrf, msg.vrfId);
+  auto* announcement = std::get_if<RibOutAnnouncement>(&msg.payload);
+  ASSERT_NE(nullptr, announcement);
+  EXPECT_TRUE(announcement->sendWithEoR);
+}
+
+TEST_F(RibFixture, RoutesInVrfRejectNonExistentVrf) {
+  constexpr VrfId kMissingVrf{42};
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    EXPECT_THROW(
+        rib_->addRoutesInVrf(kMissingVrf, {{attr_, {kV4Prefix1}}}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        rib_->deleteRoutesInVrf(kMissingVrf, {kV4Prefix1}),
+        std::invalid_argument);
+  });
 }
 
 /*

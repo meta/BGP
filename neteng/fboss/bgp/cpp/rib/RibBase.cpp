@@ -2023,7 +2023,9 @@ void RibBase::handleFibProgrammedMessage(
      * This msg MUST be enqueued BEFORE
      * the first RibAnnouncement only if sendWithEoR is true.
      */
-    ribOutQ_.push(RibOutMessage{msg.vrfId, RibInitialAnnouncementStart{}});
+    if (msg.vrfId == fboss::kDefaultVrf || isBgpInVrfSupported()) {
+      ribOutQ_.push(RibOutMessage{msg.vrfId, RibInitialAnnouncementStart{}});
+    }
 
     // log BGP++ initialization event
     BgpStats::logInitializationEvent("Rib", BgpInitializationEvent::EOR_SENT);
@@ -2866,6 +2868,95 @@ void RibBase::removeLocalRoutes(const std::set<TIpPrefix>& prefixes) {
             }));
     folly::coro::blockingWait(std::move(coro));
   }
+}
+
+RibVrf& RibBase::getVrfForRouteApi(VrfId vrfId, std::string_view operation) {
+  auto* vrf = findVrf(vrfId);
+  if (!vrf) {
+    throw std::invalid_argument(
+        fmt::format(
+            "Cannot {} route in non-existent VRF {}", operation, vrfId));
+  }
+  return *vrf;
+}
+
+bool RibBase::hasLocalRoute(RibVrf& vrf, const folly::CIDRNetwork& prefix) {
+  auto entry = vrf.ribEntries().find(prefix);
+  return entry != vrf.ribEntries().end() &&
+      entry->second.getRouteInfo(
+          BgpPeerId{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId},
+          kDefaultPathID) != nullptr;
+}
+
+void RibBase::addRoutesInVrf(
+    VrfId vrfId,
+    const folly::F14FastMap<
+        std::shared_ptr<const BgpPath>,
+        std::vector<folly::CIDRNetwork>>& pathToPrefixesMap) {
+  auto& vrf = getVrfForRouteApi(vrfId, "add");
+  if (pathToPrefixesMap.contains(nullptr)) {
+    throw std::invalid_argument("Cannot add routes without attributes");
+  }
+  folly::F14FastSet<folly::CIDRNetwork> uniquePrefixes;
+  for (const auto& entry : pathToPrefixesMap) {
+    for (const auto& prefix : entry.second) {
+      if (!uniquePrefixes.insert(prefix).second) {
+        throw std::invalid_argument(
+            fmt::format(
+                "Cannot add prefix {} with multiple paths",
+                folly::IPAddress::networkToString(prefix)));
+      }
+    }
+  }
+  // Announcing the same peer and path ID again replaces an existing path.
+  for (const auto& [path, prefixes] : pathToPrefixesMap) {
+    PrefixPathIds pfxPathIds;
+    pfxPathIds.reserve(prefixes.size());
+    for (const auto& prefix : prefixes) {
+      pfxPathIds.emplace_back(prefix, kDefaultPathID);
+    }
+    processRibInAnnouncement(vrf, kV4LocalPeerInfo, path, pfxPathIds);
+  }
+  /*
+   * A non-default VRF stays in the RIB until every production FIB adapter can
+   * target that VRF. The current syncFib calls target VRF 0. Starting initial
+   * path computation here would replace the default-VRF routes.
+   *
+   * Once the adapters carry a VRF ID, the first route starts the initial path
+   * computation. Later routes are programmed incrementally.
+   */
+  if (vrfId != fboss::kDefaultVrf && isFibInVrfSupported() &&
+      !vrf.ribEoRReceived() && !vrf.pendingInitialPathComputation()) {
+    asyncScope_.add(co_withExecutor(
+        &evb_,
+        folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+          co_await ribInQ_.push(
+              RibInInitialPathComputation(vrfId, std::chrono::milliseconds(0)));
+        })));
+  }
+}
+
+void RibBase::deleteRoutesInVrf(
+    VrfId vrfId,
+    const folly::F14FastSet<folly::CIDRNetwork>& prefixes) {
+  auto& vrf = getVrfForRouteApi(vrfId, "delete");
+  PrefixPathIds pfxPathIds;
+  /*
+   * hasLocalRoute() only checks that the prefix has a RIB entry with a path
+   * from kV4LocalPeerInfo. It is not needed for correctness: withdrawing an
+   * absent path is a no-op in RibVrf::processSingleRibInUpdate(). It only
+   * skips the withdrawal processing, and the route churn count, for routes
+   * that were never added.
+   */
+  for (const auto& prefix : prefixes) {
+    if (hasLocalRoute(vrf, prefix)) {
+      pfxPathIds.emplace_back(prefix, kDefaultPathID);
+    }
+  }
+  if (pfxPathIds.empty()) {
+    return;
+  }
+  processRibInWithdrawal(vrf, kV4LocalPeerInfo, pfxPathIds);
 }
 
 std::shared_ptr<BgpPath> RibBase::getBgpPathFromPolicy(

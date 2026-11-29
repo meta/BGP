@@ -250,6 +250,9 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   template <typename T>
   void ribOutQPushAndMayPauseBestPathAndFibProgramming(VrfId vrfId, T&& val) {
+    if (vrfId != fboss::kDefaultVrf && !isBgpInVrfSupported()) {
+      return;
+    }
     ribOutQ_.push(RibOutMessage{vrfId, std::forward<T>(val)});
 
     if (ribOutQ_.size() > ribOutQHighWatermark_) {
@@ -286,6 +289,16 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   // Return the routing table for `vrfId`, or nullptr if it does not exist.
   RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) noexcept;
   const RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) const noexcept;
+
+  // Whether non-default VRFs have BGP sessions to advertise their routes to.
+  bool isBgpInVrfSupported() const noexcept {
+    return bgpInVrfSupported_;
+  }
+
+  // Whether the FIB adapters can program a selected non-default VRF.
+  bool isFibInVrfSupported() const noexcept {
+    return fibInVrfSupported_;
+  }
 
   /*
    * Get a compact summary (total prefixes + per-prefix-length histogram) of the
@@ -344,6 +357,31 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
           facebook::neteng::fboss::bgp::thrift::TBgpAttributes>& networks);
   void removeLocalRoutes(
       const std::set<facebook::neteng::fboss::bgp_attr::TIpPrefix>& prefixes);
+
+  /*
+   * VRF route API, called on the RIB event base. A route comes from the local
+   * pseudo-peer (kV4LocalPeerInfo) with the default path ID, and follows the
+   * RIB-in path of a received route: best-path selection, then FIB programming
+   * and advertisement once the VRF has received its initial path computation.
+   * Each throws std::invalid_argument for a non-existent VRF, before changing
+   * any route.
+   */
+
+  /*
+   * Adds each prefix in @pathToPrefixesMap to @vrfId with the path it is
+   * listed under, replacing the attributes of a route that already exists.
+   * Throws std::invalid_argument if any path is null.
+   */
+  void addRoutesInVrf(
+      VrfId vrfId,
+      const folly::F14FastMap<
+          std::shared_ptr<const BgpPath>,
+          std::vector<folly::CIDRNetwork>>& pathToPrefixesMap);
+
+  // Deletes each prefix in @prefixes from @vrfId; absent routes are skipped.
+  void deleteRoutesInVrf(
+      VrfId vrfId,
+      const folly::F14FastSet<folly::CIDRNetwork>& prefixes);
 
   // Return a copy of one VRF's local routes; empty for an unknown VRF.
   folly::F14NodeMap<folly::CIDRNetwork, LocalRoute> getLocalRoutes(
@@ -773,6 +811,12 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   std::unique_ptr<RouteFilterPolicy> routeFilterPolicy_{nullptr};
 
  private:
+  // Returns the RibVrf for @vrfId; throws std::invalid_argument if absent.
+  RibVrf& getVrfForRouteApi(VrfId vrfId, std::string_view operation);
+
+  // Whether @vrf has a local route for @prefix.
+  static bool hasLocalRoute(RibVrf& vrf, const folly::CIDRNetwork& prefix);
+
   /*
    * Member functions
    *
@@ -1334,6 +1378,12 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   // RibVrf& quarantineVrf_;
 
   uint32_t ribOutQHighWatermark_{kRibOutQueueSizePauseThreshold};
+
+  // TODO: Set once we require BGP sessions in VRF.
+  bool bgpInVrfSupported_{false};
+
+  // TODO: Set once every FIB adapter can program a selected VRF.
+  bool fibInVrfSupported_{false};
 
 /*
  * per class placeholder for test code injection

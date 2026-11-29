@@ -323,6 +323,46 @@ class BgpServiceBase
           facebook::neteng::fboss::bgp::thrift::TGetNumPrefixesRequest> request)
       override;
 
+  /*
+   * VRF-qualified PeerManager reads. Each handler reads the PeerManagerVrf
+   * selected by request->vrf_id() and raises TVrfError when that VRF does not
+   * exist.
+   */
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetShadowRibEntriesResponse>>
+  co_getShadowRibEntriesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetShadowRibEntriesRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetChangeListEntriesResponse>>
+  co_getChangeListEntriesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetChangeListEntriesRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibVersionResponse>>
+  co_getRibVersionInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetRibVersionRequest> request)
+      override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupSummariesResponse>>
+  co_getUpdateGroupSummariesInVrf(
+      std::unique_ptr<facebook::neteng::fboss::bgp::thrift::
+                          TGetUpdateGroupSummariesInVrfRequest> request)
+      override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupInfoResponse>>
+  co_getUpdateGroupInfoInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupInfoInVrfRequest>
+          request) override;
+
   /* ====== End of VRF aware ====== */
 
   folly::coro::Task<std::unique_ptr<
@@ -747,8 +787,35 @@ class BgpServiceBase
   folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
   co_readInRibVrf(std::string_view method, VrfId vrfId, Read read);
 
+  /*
+   * Runs @read on the PeerManager event base with the ID of the PeerManagerVrf
+   * selected by @vrfId. Raises TVrfError when that VRF does not exist.
+   */
+  template <typename Read>
+  folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+  co_readInPeerManagerVrf(std::string_view method, VrfId vrfId, Read read);
+
   /* ====== End of VRF aware ====== */
 
+ private:
+  /* ====== VRF aware ====== */
+
+  /*
+   * Shared body of the VRF read helpers: admission, the timeout-protected hop
+   * to @evb, and error reporting. @read may raise TVrfError, which reaches the
+   * client unchanged.
+   */
+  template <typename Read>
+  folly::coro::Task<std::invoke_result_t<Read&>> co_runVrfRead(
+      std::string_view method,
+      VrfId vrfId,
+      folly::EventBase& evb,
+      std::chrono::seconds timeout,
+      Read read);
+
+  /* ====== End of VRF aware ====== */
+
+ protected:
   std::atomic<bool> exitInitiated_{false};
   PeerManagerBase& peerMgr_;
   const std::shared_ptr<SessionManager>& sessionMgr_;

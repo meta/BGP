@@ -803,7 +803,9 @@ TEST_F(AdjRibCachedVersionE2ETest, GroupVersionClearedOnGroupDestroy) {
    * filtering by this group's id yields an entry only while it exists.
    */
   auto groupExistsInManager = [&]() {
-    return !peerManager_->getUpdateGroupInfo(static_cast<int64_t>(groupId))
+    return !peerManager_
+                ->getUpdateGroupInfo(
+                    fboss::kDefaultVrf, static_cast<int64_t>(groupId))
                 .empty();
   };
 

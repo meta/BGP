@@ -182,8 +182,15 @@ TEST_F(PeerManagerInitializationTestFixture, NonDefaultVrfEorTimerTest) {
           ASSERT_NE(nullptr, vrf.getInitializedMaxWaitTimer());
           EXPECT_TRUE(vrf.getInitializedMaxWaitTimer()->isScheduled());
         });
+        EXPECT_FALSE(peerMgr->getIsInitialized(vrfId));
+        EXPECT_FALSE(peerMgr->getIsInitialized(VrfId{42}));
       },
       std::chrono::steady_clock::now() + std::chrono::seconds(2 * eorTimeS));
+
+  // The VRF's initialized max-wait timer fires.
+  testEvb.scheduleAt(
+      [&]() noexcept { EXPECT_TRUE(peerMgr->getIsInitialized(vrfId)); },
+      std::chrono::steady_clock::now() + std::chrono::seconds(10 * eorTimeS));
 
   testEvb.loop();
 

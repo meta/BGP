@@ -328,7 +328,8 @@ TEST_F(
   WITH_RETRIES_N(50, {
     const bool erasedFromManager =
         peerManager_
-            ->getUpdateGroupInfo(static_cast<int64_t>(erasedSourceGroupId))
+            ->getUpdateGroupInfo(
+                fboss::kDefaultVrf, static_cast<int64_t>(erasedSourceGroupId))
             .empty();
     bool consumerRegisteredAfterErase{false};
     eventBase.runInEventBaseThreadAndWait([&]() {

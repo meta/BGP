@@ -17,10 +17,14 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <stdexcept>
+#include <thread>
 
 #include <folly/ScopeGuard.h>
 #include <folly/coro/BlockingWait.h>
+#include <folly/coro/Invoke.h>
+#include <folly/coro/Task.h>
 #include <folly/logging/LoggerDB.h>
 #include <folly/logging/test/TestLogHandler.h>
 
@@ -657,6 +661,108 @@ TEST_F(BgpServiceBaseTestFixture, GetProcessUptimeSecondsTest) {
 
   const int64_t uptime2 = service_->getProcessUptimeSeconds();
   EXPECT_GE(uptime2, uptime1);
+}
+
+/*
+ * Runs the PeerManager event base so the VRF-qualified PeerManager reads can
+ * hop onto it. The base fixture never starts that event base.
+ */
+class BgpServiceBasePeerManagerVrfTest : public BgpServiceBaseTestFixture {
+ public:
+  void SetUp() override {
+    BgpServiceBaseTestFixture::SetUp();
+    peerManager_->createVrf(fboss::kQuarantineVrfId, /*publishStats=*/false);
+    peerManagerThread_ =
+        std::thread([this]() { peerManager_->getEventBase().loopForever(); });
+    peerManager_->getEventBase().waitUntilRunning();
+    client_ =
+        apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+            std::shared_ptr<BgpServiceBase>(service_.get(), [](auto*) {}));
+  }
+
+  void TearDown() override {
+    client_.reset();
+    peerManager_->getEventBase().terminateLoopSoon();
+    peerManagerThread_.join();
+    BgpServiceBaseTestFixture::TearDown();
+  }
+
+ protected:
+  /* Calls each VRF-qualified shadow RIB, change list and version read. */
+  void callEachTableRead(
+      VrfId vrfId,
+      const std::function<void(folly::coro::Task<void>)>& check) {
+    check(folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+      TGetShadowRibEntriesRequest request;
+      request.vrf_id() = vrfId;
+      request.afi() = TBgpAfi::AFI_IPV4;
+      co_await client_->co_getShadowRibEntriesInVrf(request);
+    }));
+    check(folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+      TGetChangeListEntriesRequest request;
+      request.vrf_id() = vrfId;
+      request.afi() = TBgpAfi::AFI_IPV4;
+      co_await client_->co_getChangeListEntriesInVrf(request);
+    }));
+    check(folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+      TGetRibVersionRequest request;
+      request.vrf_id() = vrfId;
+      co_await client_->co_getRibVersionInVrf(request);
+    }));
+  }
+
+  /* Calls each VRF-qualified update-group read. */
+  void callEachUpdateGroupRead(
+      VrfId vrfId,
+      const std::function<void(folly::coro::Task<void>)>& check) {
+    check(folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+      TGetUpdateGroupSummariesInVrfRequest request;
+      request.vrf_id() = vrfId;
+      co_await client_->co_getUpdateGroupSummariesInVrf(request);
+    }));
+    check(folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+      TGetUpdateGroupInfoInVrfRequest request;
+      request.vrf_id() = vrfId;
+      request.group_id() = 1;
+      co_await client_->co_getUpdateGroupInfoInVrf(request);
+    }));
+  }
+
+  void callEachPeerManagerRead(
+      VrfId vrfId,
+      const std::function<void(folly::coro::Task<void>)>& check) {
+    callEachTableRead(vrfId, check);
+    callEachUpdateGroupRead(vrfId, check);
+  }
+
+  std::thread peerManagerThread_;
+  std::unique_ptr<apache::thrift::Client<TBgpService>> client_;
+};
+
+TEST_F(BgpServiceBasePeerManagerVrfTest, DefaultVrfReadsSucceed) {
+  callEachPeerManagerRead(fboss::kDefaultVrf, [](folly::coro::Task<void> read) {
+    EXPECT_NO_THROW(folly::coro::blockingWait(std::move(read)));
+  });
+}
+
+TEST_F(BgpServiceBasePeerManagerVrfTest, NonDefaultVrfReadsSucceed) {
+  callEachPeerManagerRead(
+      fboss::kQuarantineVrfId, [](folly::coro::Task<void> read) {
+        EXPECT_NO_THROW(folly::coro::blockingWait(std::move(read)));
+      });
+}
+
+TEST_F(BgpServiceBasePeerManagerVrfTest, NonExistentVrfReadsAreRejected) {
+  static constexpr VrfId kMissingVrf{42};
+  callEachPeerManagerRead(kMissingVrf, [](folly::coro::Task<void> read) {
+    try {
+      folly::coro::blockingWait(std::move(read));
+      ADD_FAILURE() << "expected TVrfError";
+    } catch (const TVrfError& error) {
+      EXPECT_EQ(kMissingVrf, *error.vrf_id());
+      EXPECT_EQ(TVrfErrorCode::NON_EXISTENT_VRF, *error.code());
+    }
+  });
 }
 
 } // namespace facebook::bgp

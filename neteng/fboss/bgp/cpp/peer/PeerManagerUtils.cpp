@@ -142,7 +142,8 @@ std::vector<TPeerEgressStats> PeerManagerBase::getPeerEgressStats(
 }
 
 /* Get lightweight update group summaries without walking peers or RIB trees. */
-std::vector<TUpdateGroupSummary> PeerManagerBase::getUpdateGroupSummaries() {
+std::vector<TUpdateGroupSummary> PeerManagerBase::getUpdateGroupSummaries(
+    VrfId vrfId) {
   std::vector<TUpdateGroupSummary> result;
 
   evb_.runImmediatelyOrRunInEventBaseThreadAndWait([&]() {
@@ -150,8 +151,7 @@ std::vector<TUpdateGroupSummary> PeerManagerBase::getUpdateGroupSummaries() {
       return;
     }
 
-    const auto& allGroups =
-        updateGroupManager_->getAllGroups(fboss::kDefaultVrf);
+    const auto& allGroups = updateGroupManager_->getAllGroups(vrfId);
     result.reserve(allGroups.size());
 
     for (const auto& [key, group] : allGroups) {
@@ -178,6 +178,7 @@ std::vector<TUpdateGroupSummary> PeerManagerBase::getUpdateGroupSummaries() {
 
 /* Get detailed update group information for CLI/thrift. */
 std::vector<TUpdateGroupInfo> PeerManagerBase::getUpdateGroupInfo(
+    VrfId vrfId,
     int64_t groupId) {
   std::vector<TUpdateGroupInfo> result;
 
@@ -186,8 +187,7 @@ std::vector<TUpdateGroupInfo> PeerManagerBase::getUpdateGroupInfo(
       return;
     }
 
-    const auto& allGroups =
-        updateGroupManager_->getAllGroups(fboss::kDefaultVrf);
+    const auto& allGroups = updateGroupManager_->getAllGroups(vrfId);
     result.reserve(1);
 
     for (const auto& [key, group] : allGroups) {

@@ -3658,8 +3658,16 @@ bool PeerManagerBase::setGoldenPrefixPolicy(
   return adjRib->setGoldenPrefixPolicy(nullptr);
 }
 
-bool PeerManagerBase::getIsInitialized() const {
-  return defaultVrf_.isInitialized();
+bool PeerManagerBase::getIsInitialized(VrfId vrfId) {
+  if (vrfId == fboss::kDefaultVrf) {
+    return defaultVrf_.isInitialized();
+  }
+  bool initialized = false;
+  evb_.runImmediatelyOrRunInEventBaseThreadAndWait([&]() {
+    const auto* vrf = findVrf(vrfId);
+    initialized = vrf != nullptr && vrf->isInitialized();
+  });
+  return initialized;
 }
 
 bool PeerManagerBase::getIsSafeModeOn() const {

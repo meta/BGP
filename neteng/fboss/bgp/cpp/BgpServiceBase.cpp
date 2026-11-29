@@ -2964,7 +2964,7 @@ BgpServiceBase::co_getUpdateGroupSummaries() {
 
   auto result = co_await co_runOnEvbWithTimeout(
       peerMgr_.getEventBase(),
-      [this]() { return peerMgr_.getUpdateGroupSummaries(); },
+      [this]() { return peerMgr_.getUpdateGroupSummaries(fboss::kDefaultVrf); },
       kPeerMgrThriftHandlerTimeout);
 
   if (result.hasValue()) {
@@ -3011,7 +3011,9 @@ BgpServiceBase::co_getUpdateGroupInfo(
 
   auto result = co_await co_runOnEvbWithTimeout(
       peerMgr_.getEventBase(),
-      [this, groupId]() { return peerMgr_.getUpdateGroupInfo(groupId); },
+      [this, groupId]() {
+        return peerMgr_.getUpdateGroupInfo(fboss::kDefaultVrf, groupId);
+      },
       kPeerMgrThriftHandlerTimeout);
 
   if (result.hasValue()) {
@@ -3405,10 +3407,11 @@ BgpServiceBase::co_getRibEntriesForCommunities(
 }
 
 template <typename Read>
-folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
-BgpServiceBase::co_readInRibVrf(
+folly::coro::Task<std::invoke_result_t<Read&>> BgpServiceBase::co_runVrfRead(
     std::string_view method,
     VrfId vrfId,
+    folly::EventBase& evb,
+    std::chrono::seconds timeout,
     Read read) {
   if (exitInitiated_) {
     co_yield folly::coro::co_error(
@@ -3425,15 +3428,7 @@ BgpServiceBase::co_readInRibVrf(
     decrRequestsInExecution();
   };
 
-  auto result = co_await co_runOnEvbWithTimeout(
-      rib_.getEventBase(),
-      [this, method, vrfId, read = std::move(read)]() mutable {
-        if (rib_.findVrf(vrfId) == nullptr) {
-          throw makeNonExistentVrfError(method, vrfId);
-        }
-        return read(vrfId);
-      },
-      kRibThriftHandlerTimeout);
+  auto result = co_await co_runOnEvbWithTimeout(evb, std::move(read), timeout);
 
   if (result.hasValue()) {
     co_return std::move(result).value();
@@ -3445,10 +3440,48 @@ BgpServiceBase::co_readInRibVrf(
 
   const auto message =
       result.exception().template is_compatible_with<folly::FutureTimeout>()
-      ? fmt::format("{} timed out: RIB event base is unresponsive", method)
+      ? fmt::format("{} timed out: event base is unresponsive", method)
       : fmt::format("{} failed: {}", method, result.exception().what());
   XLOGF(ERR, "{}, vrf_id={}", message, vrfId);
   co_yield folly::coro::co_error(std::runtime_error(message));
+}
+
+template <typename Read>
+folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+BgpServiceBase::co_readInRibVrf(
+    std::string_view method,
+    VrfId vrfId,
+    Read read) {
+  co_return co_await co_runVrfRead(
+      method,
+      vrfId,
+      rib_.getEventBase(),
+      kRibThriftHandlerTimeout,
+      [this, method, vrfId, read = std::move(read)]() mutable {
+        if (rib_.findVrf(vrfId) == nullptr) {
+          throw makeNonExistentVrfError(method, vrfId);
+        }
+        return read(vrfId);
+      });
+}
+
+template <typename Read>
+folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+BgpServiceBase::co_readInPeerManagerVrf(
+    std::string_view method,
+    VrfId vrfId,
+    Read read) {
+  co_return co_await co_runVrfRead(
+      method,
+      vrfId,
+      peerMgr_.getEventBase(),
+      kPeerMgrThriftHandlerTimeout,
+      [this, method, vrfId, read = std::move(read)]() mutable {
+        if (peerMgr_.findVrf(vrfId) == nullptr) {
+          throw makeNonExistentVrfError(method, vrfId);
+        }
+        return read(vrfId);
+      });
 }
 
 folly::coro::Task<std::unique_ptr<TGetRibEntriesResponse>>
@@ -3582,6 +3615,77 @@ BgpServiceBase::co_getNumPrefixesInVrf(
       "getNumPrefixesInVrf", *request->vrf_id(), [this](VrfId vrfId) {
         return rib_.getNumPrefixes(vrfId);
       }));
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetShadowRibEntriesResponse>>
+BgpServiceBase::co_getShadowRibEntriesInVrf(
+    std::unique_ptr<TGetShadowRibEntriesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  const auto afi = *request->afi();
+  auto response = std::make_unique<TGetShadowRibEntriesResponse>();
+  response->entries() = co_await co_readInPeerManagerVrf(
+      "getShadowRibEntriesInVrf", *request->vrf_id(), [this, afi](VrfId vrfId) {
+        return peerMgr_.getShadowRibEntries(afi, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetChangeListEntriesResponse>>
+BgpServiceBase::co_getChangeListEntriesInVrf(
+    std::unique_ptr<TGetChangeListEntriesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  const auto afi = *request->afi();
+  auto response = std::make_unique<TGetChangeListEntriesResponse>();
+  response->entries() = co_await co_readInPeerManagerVrf(
+      "getChangeListEntriesInVrf",
+      *request->vrf_id(),
+      [this, afi](VrfId vrfId) {
+        return peerMgr_.getChangeListEntries(afi, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibVersionResponse>>
+BgpServiceBase::co_getRibVersionInVrf(
+    std::unique_ptr<TGetRibVersionRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetRibVersionResponse>();
+  response->version() = static_cast<int64_t>(co_await co_readInPeerManagerVrf(
+      "getRibVersionInVrf", *request->vrf_id(), [this](VrfId vrfId) {
+        return peerMgr_.findVrf(vrfId)->getMaxRibVersion();
+      }));
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetUpdateGroupSummariesResponse>>
+BgpServiceBase::co_getUpdateGroupSummariesInVrf(
+    std::unique_ptr<TGetUpdateGroupSummariesInVrfRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetUpdateGroupSummariesResponse>();
+  response->update_groups() = co_await co_readInPeerManagerVrf(
+      "getUpdateGroupSummariesInVrf", *request->vrf_id(), [this](VrfId vrfId) {
+        return peerMgr_.getUpdateGroupSummaries(vrfId);
+      });
+  response->enable_update_group() =
+      configManager_->getConfig()->isUpdateGroupEnabled();
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetUpdateGroupInfoResponse>>
+BgpServiceBase::co_getUpdateGroupInfoInVrf(
+    std::unique_ptr<TGetUpdateGroupInfoInVrfRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  const auto groupId = *request->group_id();
+  auto response = std::make_unique<TGetUpdateGroupInfoResponse>();
+  response->update_groups() = co_await co_readInPeerManagerVrf(
+      "getUpdateGroupInfoInVrf",
+      *request->vrf_id(),
+      [this, groupId](VrfId vrfId) {
+        return peerMgr_.getUpdateGroupInfo(vrfId, groupId);
+      });
+  response->enable_update_group() =
+      configManager_->getConfig()->isUpdateGroupEnabled();
   co_return response;
 }
 

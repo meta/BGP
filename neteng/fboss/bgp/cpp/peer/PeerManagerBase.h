@@ -451,10 +451,11 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
 
   /* Get lightweight update group summaries without walking group members. */
   std::vector<neteng::fboss::bgp::thrift::TUpdateGroupSummary>
-  getUpdateGroupSummaries();
+  getUpdateGroupSummaries(VrfId vrfId);
 
   /* Get detailed update group information for CLI/thrift. */
   std::vector<neteng::fboss::bgp::thrift::TUpdateGroupInfo> getUpdateGroupInfo(
+      VrfId vrfId,
       int64_t groupId);
 
   /* Get egress statistics on all peers. */
@@ -619,8 +620,11 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   void updateIngressEgressPolicyNames(
       std::unique_ptr<PeerToPolicyMap> peerToPolicyNames) noexcept;
 
-  // TODO_PMTRIZED_VRF: Take a VRF ID, defaulting to the default VRF.
-  bool getIsInitialized() const;
+  /*
+   * Whether the VRF has finished initialization; false for a VRF that does not
+   * exist. A VRF other than the default is looked up on evb_.
+   */
+  bool getIsInitialized(VrfId vrfId = fboss::kDefaultVrf);
   bool isRibAllocatedPathIdEnabled() const noexcept {
     return enableRibAllocatedPathId_;
   }

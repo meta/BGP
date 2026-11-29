@@ -252,14 +252,14 @@ TEST_F(
     }
 
     const auto groupId = static_cast<int64_t>(group->getGroupId());
-    auto infos = peerMgr_->getUpdateGroupInfo(groupId);
+    auto infos = peerMgr_->getUpdateGroupInfo(fboss::kDefaultVrf, groupId);
     ASSERT_EQ(1, infos.size());
     const auto& stats = infos[0].stats().value();
     EXPECT_EQ(kAnnV4, stats.total_sent_announcement_msgs_ipv4().value());
     EXPECT_EQ(kAnnV6, stats.total_sent_announcement_msgs_ipv6().value());
     EXPECT_EQ(kWithdrawals, stats.total_sent_withdrawal_msgs().value());
 
-    auto summaries = peerMgr_->getUpdateGroupSummaries();
+    auto summaries = peerMgr_->getUpdateGroupSummaries(fboss::kDefaultVrf);
     auto summary = std::find_if(
         summaries.begin(), summaries.end(), [&](const auto& candidate) {
           return candidate.group_id().value() == groupId;
@@ -280,6 +280,11 @@ TEST_F(
     EXPECT_EQ(
         group->getStats().getPostOutPrefixCount(),
         summary->post_out_prefix_count().value());
+
+    EXPECT_TRUE(
+        peerMgr_->getUpdateGroupInfo(fboss::kQuarantineVrfId, groupId).empty());
+    EXPECT_TRUE(
+        peerMgr_->getUpdateGroupSummaries(fboss::kQuarantineVrfId).empty());
 
     cleanUp();
   });

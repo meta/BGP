@@ -410,6 +410,15 @@ int main(int argc, char** argv) {
   streamServer->stop();
 
   /*
+   * Join the Thrift serving threads before stopping the RIB and PeerManager.
+   * ThriftServer::stop() only signals the serving loop, and in-flight handlers
+   * can still run work on the RIB and PeerManager EventBases until serve()
+   * returns.
+   */
+  thriftServiceThread.join();
+  streamServiceThread.join();
+
+  /*
    * Queue has been closed by injecting null object
    * inside stop() method.
    */
@@ -427,9 +436,7 @@ int main(int argc, char** argv) {
   peerMgr.stop();
   watchdog.stop();
 
-  // Wait for all threads to finish
-  thriftServiceThread.join();
-  streamServiceThread.join();
+  // Wait for the remaining module threads to finish
   ribThread.join();
   neighborWatcherThread.join();
   neighborWatcher.reset();

@@ -21,14 +21,18 @@
 #include <stdexcept>
 #include <thread>
 
+#include <folly/CancellationToken.h>
 #include <folly/ScopeGuard.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Invoke.h>
 #include <folly/coro/Task.h>
+#include <folly/coro/WithCancellation.h>
+#include <folly/io/async/EventBase.h>
 #include <folly/logging/LoggerDB.h>
 #include <folly/logging/test/TestLogHandler.h>
 
 #include <fb303/ThreadCachedServiceData.h>
+#include <fmt/format.h>
 #include <thrift/lib/cpp2/util/ScopedServerInterfaceThread.h>
 
 /*
@@ -43,7 +47,9 @@
       GetRibVersionAndNumPrefixesReturnNegativeOnExit);                      \
   FRIEND_TEST(BgpServiceBaseTestFixture, GetFibOutPrefixThrowsOnExit);       \
   FRIEND_TEST(BgpServiceBaseTestFixture, GetFibNexthopDatabaseThrowsOnExit); \
-  FRIEND_TEST(BgpServiceBaseTestFixture, GetAdjRibStatsReturnsEmptyOnExit);
+  FRIEND_TEST(BgpServiceBaseTestFixture, GetAdjRibStatsReturnsEmptyOnExit);  \
+  FRIEND_TEST(BgpCreateVrfRpcTest, RejectsOnExit);                           \
+  FRIEND_TEST(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak);
 
 #define PeerManager_TEST_FRIENDS friend class BgpServiceDCPeerPolicyTestFixture;
 
@@ -399,6 +405,151 @@ TEST_F(
       folly::coro::blockingWait(
           client_->co_setPeerGroupsPolicy(groupPolicies)));
   EXPECT_EQ(version, configManager_->getConfigVersion());
+}
+
+class BgpCreateVrfRpcTest : public BgpServiceBaseTestFixture {
+ public:
+  void SetUp() override {
+    BgpServiceBaseTestFixture::SetUp();
+    ribThread_ = std::thread([this] { rib_->getEventBase().loopForever(); });
+    bool setupComplete = false;
+    SCOPE_EXIT {
+      if (!setupComplete) {
+        stopEventBases();
+      }
+    };
+    rib_->getEventBase().waitUntilRunning();
+    peerThread_ =
+        std::thread([this] { peerManager_->getEventBase().loopForever(); });
+    peerManager_->getEventBase().waitUntilRunning();
+    server_ = std::make_unique<apache::thrift::ScopedServerInterfaceThread>(
+        std::shared_ptr<BgpServiceBase>(service_.get(), [](BgpServiceBase*) {}),
+        "127.0.0.1",
+        kEphemeralPort);
+    client_ = server_->newClient<apache::thrift::Client<TBgpService>>();
+    setupComplete = true;
+  }
+
+  void TearDown() override {
+    stopEventBases();
+    BgpServiceBaseTestFixture::TearDown();
+  }
+
+ protected:
+  static constexpr int32_t kCreationVrfId = 42;
+
+  struct Contexts {
+    RibVrf* rib{nullptr};
+    PeerManagerVrf* peer{nullptr};
+  };
+
+  /* Reads both contexts of the VRF on their own EventBases. */
+  Contexts getContexts(int32_t id) {
+    Contexts contexts;
+    rib_->getEventBase().runInEventBaseThreadAndWait(
+        [&] { contexts.rib = rib_->findVrf(VrfId(id)); });
+    peerManager_->getEventBase().runInEventBaseThreadAndWait(
+        [&] { contexts.peer = peerManager_->findVrf(VrfId(id)); });
+    return contexts;
+  }
+
+  std::unique_ptr<apache::thrift::Client<TBgpService>> client_;
+
+ private:
+  void stopEventBases() {
+    client_.reset();
+    server_.reset();
+    if (ribThread_.joinable()) {
+      rib_->getEventBase().terminateLoopSoon();
+      ribThread_.join();
+    }
+    if (peerThread_.joinable()) {
+      peerManager_->getEventBase().terminateLoopSoon();
+      peerThread_.join();
+    }
+  }
+
+  std::thread ribThread_;
+  std::thread peerThread_;
+  std::unique_ptr<apache::thrift::ScopedServerInterfaceThread> server_;
+};
+
+TEST_F(BgpCreateVrfRpcTest, RejectsNegativeVrfId) {
+  constexpr int32_t kNegativeVrfId = -1;
+  EXPECT_THROW(client_->sync_createVrf(kNegativeVrfId), thrift::BgpBaseError);
+  const auto contexts = getContexts(kNegativeVrfId);
+  EXPECT_EQ(nullptr, contexts.rib);
+  EXPECT_EQ(nullptr, contexts.peer);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpCreateVrfRpcTest, RejectsOnExit) {
+  service_->exitInitiated_.store(true, std::memory_order_relaxed);
+  EXPECT_THROW(client_->sync_createVrf(kCreationVrfId), thrift::BgpBaseError);
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak) {
+  service_->setThriftProtection(true);
+  service_->allowedWindow_ = 0;
+  service_->setRejectRequestWindow(0);
+  service_->incrRequestsInExecution();
+  SCOPE_EXIT {
+    service_->decrRequestsInExecution();
+  };
+  counters_->publishStats();
+  const auto rejects = counters_->getCounter(BgpStats::kThriftReject);
+  EXPECT_THROW(client_->sync_createVrf(kCreationVrfId), thrift::BgpBaseError);
+  counters_->publishStats();
+  EXPECT_EQ(rejects + 1, counters_->getCounter(BgpStats::kThriftReject));
+  EXPECT_EQ(1, service_->numRequestsInExecution());
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).peer);
+}
+
+TEST_F(BgpCreateVrfRpcTest, CreatesTheRibContextAndRepeatsIdempotently) {
+  /* The default and quarantine contexts may already exist; they are reused. */
+  for (const auto id : {0, 1, kCreationVrfId}) {
+    const auto before = getContexts(id).rib;
+    client_->sync_createVrf(id);
+    const auto created = getContexts(id).rib;
+    ASSERT_NE(nullptr, created);
+    if (before) {
+      EXPECT_EQ(before, created);
+    }
+    client_->sync_createVrf(id);
+    EXPECT_EQ(created, getContexts(id).rib);
+  }
+  /* No PeerManagerVrf is created while BGP does not run inside a VRF. */
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).peer);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+  EXPECT_THAT(
+      logHandler_->getMessageValues(),
+      Contains(HasSubstr(
+          fmt::format(
+              "Successfully created RibVrf context for VRF: {}",
+              kCreationVrfId))));
+}
+
+TEST_F(BgpCreateVrfRpcTest, ReusesAnExistingRibContext) {
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [&] { rib_->createVrf(VrfId(kCreationVrfId)); });
+  const auto existing = getContexts(kCreationVrfId).rib;
+  ASSERT_NE(nullptr, existing);
+
+  client_->sync_createVrf(kCreationVrfId);
+  EXPECT_EQ(existing, getContexts(kCreationVrfId).rib);
+}
+
+TEST_F(BgpCreateVrfRpcTest, CancelledRequestStillCreatesTheRibContext) {
+  folly::CancellationSource cancellation;
+  cancellation.requestCancellation();
+  folly::coro::blockingWait(
+      folly::coro::co_withCancellation(
+          cancellation.getToken(), service_->co_createVrf(kCreationVrfId)));
+  EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
 }
 
 // Test ConfigManager::addPeersToConfig adds peer to config

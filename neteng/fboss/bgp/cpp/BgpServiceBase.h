@@ -82,6 +82,12 @@ class BgpServiceBase
           peersToUnset) override;
 
   /**
+   * Create an empty RIB context for the VRF, reusing one that already exists.
+   * Return only after it exists.
+   */
+  folly::coro::Task<void> co_createVrf(int32_t vrfId) override;
+
+  /**
    * [Logging]
    *
    * Dynamically set log level for BGP (i.e., change log level without

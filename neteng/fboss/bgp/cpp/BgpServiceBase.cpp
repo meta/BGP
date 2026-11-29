@@ -15,6 +15,7 @@
  */
 
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -22,12 +23,12 @@
 #include <fb303/ServiceData.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <set>
 
 #include <folly/ExceptionString.h>
 #include <folly/FBString.h>
 #include <folly/IPAddress.h>
 #include <folly/ScopeGuard.h>
+#include <folly/coro/Invoke.h>
 #include <folly/logging/xlog.h>
 
 #include <thrift/lib/cpp/TApplicationException.h>
@@ -39,6 +40,7 @@
 #include "neteng/fboss/bgp/cpp/BgpProfiler.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceBase.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceUtil.h"
+#include "neteng/fboss/bgp/cpp/common/BgpError.h"
 #include "neteng/fboss/bgp/cpp/common/EvbUtils.h"
 #include "neteng/fboss/bgp/cpp/peer/PeerManagerBase.h"
 #include "neteng/fboss/bgp/cpp/stats/StatsBase.h"
@@ -203,6 +205,55 @@ bool BgpServiceBase::continueExecution(bool allowSuspend) noexcept {
 
   incrRequestsInExecution();
   return true;
+}
+
+folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
+  auto log = LOG_THRIFT_CALL(INFO, vrfId);
+
+  const auto requestRejectWrapper = [vrfId](const char* reason) {
+    thrift::BgpBaseError error;
+    error.message() = fmt::format("VRF {} request rejected: {}", vrfId, reason);
+    return error;
+  };
+
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper("request protection is active"));
+  }
+
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+
+  if (vrfId < 0) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper("the VRF ID must be non-negative"));
+  }
+
+  if (exitInitiated_.load(std::memory_order_relaxed)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper("the BGP service is exiting"));
+  }
+
+  XLOGF(INFO, "[Thrift Request] creating VRF context for {}", vrfId);
+
+  /*
+   * The step has no timeout and does not observe cancellation, so the reply is
+   * sent only after the RIB context exists.
+   */
+  co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+        rib_.createVrf(VrfId(vrfId));
+        co_return;
+      }));
+
+  /*
+   * No PeerManagerVrf is created, because BGP does not run inside a VRF yet.
+   * Create it here when BGP-in-VRF support is needed.
+   */
+
+  XLOGF(INFO, "Successfully created RibVrf context for VRF: {}", vrfId);
 }
 
 // fboss config bgp (display running config)

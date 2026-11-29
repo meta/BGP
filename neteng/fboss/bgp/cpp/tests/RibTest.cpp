@@ -245,6 +245,7 @@
 #include <folly/logging/xlog.h>
 
 #include <fb303/ThreadCachedServiceData.h>
+#include <thrift/lib/cpp2/util/ScopedServerInterfaceThread.h>
 #include "common/network/AddressUtil.h"
 #include "fboss/agent/Constants.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceBase.h"
@@ -2354,6 +2355,123 @@ TEST_F(RibFixture, DISABLED_GetRibVersionAndNumPrefixesHandlers) {
       static_cast<int64_t>(rib_->getNumPrefixes()),
       folly::coro::blockingWait(service_->co_getNumPrefixes()));
   EXPECT_EQ(1, folly::coro::blockingWait(service_->co_getNumPrefixes()));
+}
+
+namespace {
+std::unique_ptr<apache::thrift::Client<TBgpService>> makeServiceTestClient(
+    BgpServiceDC& service) {
+  return apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+      std::shared_ptr<BgpServiceDC>(&service, [](auto*) {}));
+}
+} // namespace
+
+/*
+ * Test: the ...InVrf thrift handlers read only the RibVrf named by the request,
+ * and report a VRF that does not exist as TVrfError instead of returning
+ * default-VRF or empty data.
+ */
+TEST_F(RibFixture, InVrfHandlersReadSelectedVrf) {
+  constexpr VrfId kTenantVrf{7};
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    auto& tenantVrf = rib_->createVrf(kTenantVrf);
+    tenantVrf.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
+  });
+  auto client = makeServiceTestClient(*service_);
+
+  TGetRibEntriesRequest entriesRequest;
+  entriesRequest.vrf_id() = kTenantVrf;
+  entriesRequest.afi() = TBgpAfi::AFI_IPV4;
+  auto entries =
+      folly::coro::blockingWait(client->co_getRibEntriesInVrf(entriesRequest));
+  ASSERT_EQ(1, entries.entries()->size());
+
+  entriesRequest.vrf_id() = fboss::kDefaultVrf;
+  entries =
+      folly::coro::blockingWait(client->co_getRibEntriesInVrf(entriesRequest));
+  EXPECT_TRUE(entries.entries()->empty());
+
+  TGetRibPrefixRequest prefixRequest;
+  prefixRequest.vrf_id() = kTenantVrf;
+  prefixRequest.prefix() = folly::IPAddress::networkToString(kV4Prefix1);
+  auto prefixEntries =
+      folly::coro::blockingWait(client->co_getRibPrefixInVrf(prefixRequest));
+  EXPECT_EQ(1, prefixEntries.entries()->size());
+
+  TGetNumPrefixesRequest numPrefixesRequest;
+  numPrefixesRequest.vrf_id() = kTenantVrf;
+  EXPECT_EQ(
+      0,
+      *folly::coro::blockingWait(
+           client->co_getNumPrefixesInVrf(numPrefixesRequest))
+           .num_prefixes());
+}
+
+TEST_F(RibFixture, InVrfHandlersRejectNonExistentVrf) {
+  constexpr VrfId kMissingVrf{42};
+  auto client = makeServiceTestClient(*service_);
+  auto expectNonExistentVrf = [&](auto&& call) {
+    try {
+      call();
+      ADD_FAILURE() << "expected TVrfError";
+    } catch (const TVrfError& error) {
+      EXPECT_EQ(kMissingVrf, *error.vrf_id());
+      EXPECT_EQ(TVrfErrorCode::NON_EXISTENT_VRF, *error.code());
+    }
+  };
+
+  expectNonExistentVrf([&]() {
+    TGetRibEntriesRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.afi() = TBgpAfi::AFI_IPV4;
+    folly::coro::blockingWait(client->co_getRibEntriesInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetRibPrefixRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.prefix() = folly::IPAddress::networkToString(kV4Prefix1);
+    folly::coro::blockingWait(client->co_getRibPrefixInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetRibSubprefixesRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.prefix() = folly::IPAddress::networkToString(kV4Prefix1);
+    folly::coro::blockingWait(client->co_getRibSubprefixesInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetRibEntriesForCommunityRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.afi() = TBgpAfi::AFI_IPV4;
+    request.community_id() = "65530:15800";
+    folly::coro::blockingWait(
+        client->co_getRibEntriesForCommunityInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetRibSummaryRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.afi() = TBgpAfi::AFI_IPV4;
+    folly::coro::blockingWait(client->co_getRibSummaryInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetFibOutPrefixRequest request;
+    request.vrf_id() = kMissingVrf;
+    request.prefix() = folly::IPAddress::networkToString(kV4Prefix1);
+    folly::coro::blockingWait(client->co_getFibOutPrefixInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetFibNexthopDatabaseRequest request;
+    request.vrf_id() = kMissingVrf;
+    folly::coro::blockingWait(client->co_getFibNexthopDatabaseInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetOriginatedRoutesRequest request;
+    request.vrf_id() = kMissingVrf;
+    folly::coro::blockingWait(client->co_getOriginatedRoutesInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
+    TGetNumPrefixesRequest request;
+    request.vrf_id() = kMissingVrf;
+    folly::coro::blockingWait(client->co_getNumPrefixesInVrf(request));
+  });
 }
 
 /*

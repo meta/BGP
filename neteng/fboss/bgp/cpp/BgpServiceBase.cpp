@@ -62,6 +62,16 @@ static const std::string kPeerGroupValidationLogPrefix =
  */
 static constexpr int64_t kRibReadUnavailable = -1;
 
+TVrfError makeNonExistentVrfError(
+    std::string_view method,
+    facebook::bgp::VrfId vrfId) {
+  TVrfError error;
+  error.vrf_id() = vrfId;
+  error.code() = TVrfErrorCode::NON_EXISTENT_VRF;
+  error.message() = fmt::format("{}: non-existent VRF {}", method, vrfId);
+  return error;
+}
+
 TBgpNetwork toBgpNetwork(const TIpPrefix& prefix, const TBgpPath& path) {
   TBgpNetwork network;
   network.prefix() = prefix;
@@ -3392,6 +3402,187 @@ BgpServiceBase::co_getRibEntriesForCommunities(
         magic_enum::enum_name(afi));
   }
   co_return std::make_unique<std::vector<TRibEntry>>();
+}
+
+template <typename Read>
+folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+BgpServiceBase::co_readInRibVrf(
+    std::string_view method,
+    VrfId vrfId,
+    Read read) {
+  if (exitInitiated_) {
+    co_yield folly::coro::co_error(
+        std::runtime_error(
+            fmt::format("{} unavailable: service is exiting", method)));
+  }
+
+  if (!continueExecution(true)) {
+    co_yield folly::coro::co_error(
+        std::runtime_error(
+            fmt::format("{} unavailable: request admission failed", method)));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+
+  auto result = co_await co_runOnEvbWithTimeout(
+      rib_.getEventBase(),
+      [this, method, vrfId, read = std::move(read)]() mutable {
+        if (rib_.findVrf(vrfId) == nullptr) {
+          throw makeNonExistentVrfError(method, vrfId);
+        }
+        return read(vrfId);
+      },
+      kRibThriftHandlerTimeout);
+
+  if (result.hasValue()) {
+    co_return std::move(result).value();
+  }
+
+  if (result.exception().template is_compatible_with<TVrfError>()) {
+    co_yield folly::coro::co_error(std::move(result).exception());
+  }
+
+  const auto message =
+      result.exception().template is_compatible_with<folly::FutureTimeout>()
+      ? fmt::format("{} timed out: RIB event base is unresponsive", method)
+      : fmt::format("{} failed: {}", method, result.exception().what());
+  XLOGF(ERR, "{}, vrf_id={}", message, vrfId);
+  co_yield folly::coro::co_error(std::runtime_error(message));
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibEntriesResponse>>
+BgpServiceBase::co_getRibEntriesInVrf(
+    std::unique_ptr<TGetRibEntriesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  const auto afi = *request->afi();
+  auto response = std::make_unique<TGetRibEntriesResponse>();
+  response->entries() = co_await co_readInRibVrf(
+      "getRibEntriesInVrf", *request->vrf_id(), [this, afi](VrfId vrfId) {
+        return rib_.getRibEntries(afi, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibPrefixResponse>>
+BgpServiceBase::co_getRibPrefixInVrf(
+    std::unique_ptr<TGetRibPrefixRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetRibPrefixResponse>();
+  response->entries() = co_await co_readInRibVrf(
+      "getRibPrefixInVrf",
+      *request->vrf_id(),
+      [this, prefix = *request->prefix()](VrfId vrfId) {
+        return rib_.getRibEntryForPrefix(
+            std::make_unique<std::string>(prefix), vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibSubprefixesResponse>>
+BgpServiceBase::co_getRibSubprefixesInVrf(
+    std::unique_ptr<TGetRibSubprefixesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetRibSubprefixesResponse>();
+  response->entries() = co_await co_readInRibVrf(
+      "getRibSubprefixesInVrf",
+      *request->vrf_id(),
+      [this, prefix = *request->prefix()](VrfId vrfId) {
+        return rib_.getRibEntriesForSubprefixes(
+            std::make_unique<std::string>(prefix), vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibEntriesForCommunityResponse>>
+BgpServiceBase::co_getRibEntriesForCommunityInVrf(
+    std::unique_ptr<TGetRibEntriesForCommunityRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto community = nettools::bgplib::BgpAttrCommunityC::createBgpAttrCommunity(
+      *request->community_id());
+  if (!community.has_value()) {
+    co_yield folly::coro::co_error(
+        std::invalid_argument(
+            fmt::format(
+                "Invalid community value: {}", *request->community_id())));
+  }
+  const auto afi = *request->afi();
+  auto response = std::make_unique<TGetRibEntriesForCommunityResponse>();
+  response->entries() = co_await co_readInRibVrf(
+      "getRibEntriesForCommunityInVrf",
+      *request->vrf_id(),
+      [this, afi, c = *community](VrfId vrfId) {
+        return rib_.getRibEntriesForCommunities(afi, {c}, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetRibSummaryResponse>>
+BgpServiceBase::co_getRibSummaryInVrf(
+    std::unique_ptr<TGetRibSummaryRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  const auto afi = *request->afi();
+  auto response = std::make_unique<TGetRibSummaryResponse>();
+  response->summary() = co_await co_readInRibVrf(
+      "getRibSummaryInVrf", *request->vrf_id(), [this, afi](VrfId vrfId) {
+        return rib_.getRibSummary(afi, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetFibOutPrefixResponse>>
+BgpServiceBase::co_getFibOutPrefixInVrf(
+    std::unique_ptr<TGetFibOutPrefixRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetFibOutPrefixResponse>();
+  response->table() = co_await co_readInRibVrf(
+      "getFibOutPrefixInVrf",
+      *request->vrf_id(),
+      [this, prefix = *request->prefix()](VrfId vrfId) {
+        return rib_.getFibOutPrefix(prefix, vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetFibNexthopDatabaseResponse>>
+BgpServiceBase::co_getFibNexthopDatabaseInVrf(
+    std::unique_ptr<TGetFibNexthopDatabaseRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetFibNexthopDatabaseResponse>();
+  response->database() = co_await co_readInRibVrf(
+      "getFibNexthopDatabaseInVrf", *request->vrf_id(), [this](VrfId vrfId) {
+        if (!rib_.isFibOutTrackingEnabled()) {
+          TFibNexthopDatabase database;
+          database.enabled() = false;
+          return database;
+        }
+        return rib_.getFibNexthopDatabase(vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetOriginatedRoutesResponse>>
+BgpServiceBase::co_getOriginatedRoutesInVrf(
+    std::unique_ptr<TGetOriginatedRoutesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetOriginatedRoutesResponse>();
+  response->routes() = co_await co_readInRibVrf(
+      "getOriginatedRoutesInVrf", *request->vrf_id(), [this](VrfId vrfId) {
+        return rib_.getOriginatedRoutes(vrfId);
+      });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetNumPrefixesResponse>>
+BgpServiceBase::co_getNumPrefixesInVrf(
+    std::unique_ptr<TGetNumPrefixesRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  auto response = std::make_unique<TGetNumPrefixesResponse>();
+  response->num_prefixes() = static_cast<int64_t>(co_await co_readInRibVrf(
+      "getNumPrefixesInVrf", *request->vrf_id(), [this](VrfId vrfId) {
+        return rib_.getNumPrefixes(vrfId);
+      }));
+  co_return response;
 }
 
 void BgpServiceBase::getMonitoredQueueSizes(

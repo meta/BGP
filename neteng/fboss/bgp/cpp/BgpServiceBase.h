@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <folly/IPAddress.h>
@@ -253,6 +254,76 @@ class BgpServiceBase
   co_getRibEntriesForCommunity(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi,
       std::unique_ptr<std::string> community) override;
+
+  /* ====== VRF aware ====== */
+
+  /*
+   * VRF-qualified reads. Each handler reads the RibVrf selected by
+   * request->vrf_id() and raises TVrfError when that VRF does not exist.
+   */
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibEntriesResponse>>
+  co_getRibEntriesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetRibEntriesRequest> request)
+      override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibPrefixResponse>>
+  co_getRibPrefixInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetRibPrefixRequest> request)
+      override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibSubprefixesResponse>>
+  co_getRibSubprefixesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetRibSubprefixesRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibEntriesForCommunityResponse>>
+  co_getRibEntriesForCommunityInVrf(
+      std::unique_ptr<facebook::neteng::fboss::bgp::thrift::
+                          TGetRibEntriesForCommunityRequest> request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetRibSummaryResponse>>
+  co_getRibSummaryInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetRibSummaryRequest> request)
+      override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetFibOutPrefixResponse>>
+  co_getFibOutPrefixInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetFibOutPrefixRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetFibNexthopDatabaseResponse>>
+  co_getFibNexthopDatabaseInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetFibNexthopDatabaseRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetOriginatedRoutesResponse>>
+  co_getOriginatedRoutesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetOriginatedRoutesRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetNumPrefixesResponse>>
+  co_getNumPrefixesInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetNumPrefixesRequest> request)
+      override;
+
+  /* ====== End of VRF aware ====== */
 
   folly::coro::Task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
@@ -663,6 +734,20 @@ class BgpServiceBase
    */
   virtual void augmentEntryStatsForPlatform(
       facebook::neteng::fboss::bgp::thrift::TEntryStats& /* stats */) {}
+
+  /* ====== VRF aware ====== */
+
+  /*
+   * Runs @read on the RIB event base with the ID of the RibVrf selected by
+   * @vrfId. Raises TVrfError when that VRF does not exist, and
+   * std::runtime_error when the service cannot admit the request or the RIB
+   * event base does not answer in time. @method names the RPC in errors.
+   */
+  template <typename Read>
+  folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+  co_readInRibVrf(std::string_view method, VrfId vrfId, Read read);
+
+  /* ====== End of VRF aware ====== */
 
   std::atomic<bool> exitInitiated_{false};
   PeerManagerBase& peerMgr_;

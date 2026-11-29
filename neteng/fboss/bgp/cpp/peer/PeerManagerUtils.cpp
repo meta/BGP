@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <algorithm>
 #include <map>
 
 #include <folly/container/F14Set.h>
@@ -174,6 +175,44 @@ std::vector<TUpdateGroupSummary> PeerManagerBase::getUpdateGroupSummaries(
   });
 
   return result;
+}
+
+std::map<VrfId, TVrfPeerInfo> PeerManagerBase::getVrfPeerInfos() {
+  std::map<VrfId, TVrfPeerInfo> infos;
+
+  evb_.runImmediatelyOrRunInEventBaseThreadAndWait([&]() {
+    for (const auto& [vrfId, vrf] : peerManagerVrfs_) {
+      infos[vrfId].rib_version() =
+          static_cast<int64_t>(vrf->getMaxRibVersion());
+    }
+
+    for (const auto& [peerId, adjRib] : adjRibs_) {
+      auto match = infos.find(adjRib->getPeeringParams().vrfId);
+      if (match == infos.end()) {
+        continue;
+      }
+      match->second.established_peer_addrs()->emplace_back(
+          adjRib->getPeerAddress().str());
+    }
+
+    if (updateGroupManager_) {
+      for (auto& [vrfId, info] : infos) {
+        auto& groupIds = *info.update_group_ids();
+        for (const auto& [key, group] :
+             updateGroupManager_->getAllGroups(vrfId)) {
+          groupIds.emplace_back(static_cast<int64_t>(group->getGroupId()));
+        }
+        std::sort(groupIds.begin(), groupIds.end());
+      }
+    }
+  });
+
+  for (auto& [vrfId, info] : infos) {
+    std::sort(
+        info.established_peer_addrs()->begin(),
+        info.established_peer_addrs()->end());
+  }
+  return infos;
 }
 
 /* Get detailed update group information for CLI/thrift. */

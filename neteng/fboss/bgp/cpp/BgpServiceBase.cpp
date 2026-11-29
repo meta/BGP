@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <map>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -3686,6 +3687,63 @@ BgpServiceBase::co_getUpdateGroupInfoInVrf(
       });
   response->enable_update_group() =
       configManager_->getConfig()->isUpdateGroupEnabled();
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetVrfsResponse>> BgpServiceBase::co_getVrfs(
+    std::unique_ptr<TGetVrfsRequest> /* request */) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  if (exitInitiated_) {
+    co_yield folly::coro::co_error(
+        std::runtime_error("getVrfs unavailable: service is exiting"));
+  }
+
+  if (!continueExecution(true)) {
+    co_yield folly::coro::co_error(
+        std::runtime_error("getVrfs unavailable: request admission failed"));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+
+  auto ribInfos = co_await co_runOnEvbWithTimeout(
+      rib_.getEventBase(),
+      [this]() { return rib_.getVrfRibInfos(); },
+      kRibThriftHandlerTimeout);
+  if (ribInfos.hasException()) {
+    XLOGF(ERR, "getVrfs: RIB read failed: {}", ribInfos.exception().what());
+    co_yield folly::coro::co_error(std::move(ribInfos).exception());
+  }
+
+  auto peerInfos = co_await co_runOnEvbWithTimeout(
+      peerMgr_.getEventBase(),
+      [this]() { return peerMgr_.getVrfPeerInfos(); },
+      kPeerMgrThriftHandlerTimeout);
+  if (peerInfos.hasException()) {
+    XLOGF(
+        ERR,
+        "getVrfs: PeerManager read failed: {}",
+        peerInfos.exception().what());
+    co_yield folly::coro::co_error(std::move(peerInfos).exception());
+  }
+
+  std::map<VrfId, TVrfInfo> vrfs;
+  for (auto& [vrfId, rib] : ribInfos.value()) {
+    auto& info = vrfs[vrfId];
+    info.vrf_id() = vrfId;
+    info.rib() = std::move(rib);
+  }
+  for (auto& [vrfId, peers] : peerInfos.value()) {
+    auto& info = vrfs[vrfId];
+    info.vrf_id() = vrfId;
+    info.peers() = std::move(peers);
+  }
+
+  auto response = std::make_unique<TGetVrfsResponse>();
+  response->vrfs()->reserve(vrfs.size());
+  for (auto& [vrfId, info] : vrfs) {
+    response->vrfs()->emplace_back(std::move(info));
+  }
   co_return response;
 }
 

@@ -765,4 +765,51 @@ TEST_F(BgpServiceBasePeerManagerVrfTest, NonExistentVrfReadsAreRejected) {
   });
 }
 
+/* Also runs the RIB event base, so getVrfs() can read both modules. */
+class BgpServiceBaseGetVrfsTest : public BgpServiceBasePeerManagerVrfTest {
+ public:
+  void SetUp() override {
+    BgpServiceBasePeerManagerVrfTest::SetUp();
+    ribThread_ = std::thread([this]() { rib_->getEventBase().loopForever(); });
+    rib_->getEventBase().waitUntilRunning();
+  }
+
+  void TearDown() override {
+    rib_->getEventBase().terminateLoopSoon();
+    ribThread_.join();
+    BgpServiceBasePeerManagerVrfTest::TearDown();
+  }
+
+ protected:
+  std::thread ribThread_;
+};
+
+TEST_F(BgpServiceBaseGetVrfsTest, ListsVrfsFromRibAndPeerManager) {
+  constexpr VrfId kRibOnlyVrf{7};
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [this]() { rib_->createVrf(kRibOnlyVrf); });
+
+  const TGetVrfsRequest request;
+  const auto response = folly::coro::blockingWait(client_->co_getVrfs(request));
+
+  std::vector<VrfId> vrfIds;
+  for (const auto& vrf : *response.vrfs()) {
+    vrfIds.push_back(*vrf.vrf_id());
+  }
+  EXPECT_THAT(
+      vrfIds,
+      ElementsAre(fboss::kDefaultVrf, fboss::kQuarantineVrfId, kRibOnlyVrf));
+
+  const auto& defaultVrf = response.vrfs()->at(0);
+  EXPECT_TRUE(defaultVrf.rib().has_value());
+  ASSERT_TRUE(defaultVrf.peers().has_value());
+  EXPECT_EQ(
+      static_cast<int64_t>(peerManager_->getDefaultVrf().getMaxRibVersion()),
+      *defaultVrf.peers()->rib_version());
+
+  const auto& ribOnlyVrf = response.vrfs()->at(2);
+  EXPECT_TRUE(ribOnlyVrf.rib().has_value());
+  EXPECT_FALSE(ribOnlyVrf.peers().has_value());
+}
+
 } // namespace facebook::bgp

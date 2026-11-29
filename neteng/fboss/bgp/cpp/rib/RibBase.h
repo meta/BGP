@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -453,6 +454,9 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * IPv6) split, use getRibSummary (surfaced via "show bgp table summary").
    */
   uint64_t getNumPrefixes(VrfId vrfId = fboss::kDefaultVrf);
+
+  /* Loc-RIB prefix counts and version of every RibVrf, keyed by VRF ID. */
+  std::map<VrfId, neteng::fboss::bgp::thrift::TVrfRibInfo> getVrfRibInfos();
 
   virtual void clearRibPolicy();
 

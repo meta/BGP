@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <map>
 #include <string_view>
 
 #include <folly/CancellationToken.h>
@@ -457,6 +458,9 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   std::vector<neteng::fboss::bgp::thrift::TUpdateGroupInfo> getUpdateGroupInfo(
       VrfId vrfId,
       int64_t groupId);
+
+  /* Established peers and update groups of every VRF, keyed by VRF ID. */
+  std::map<VrfId, neteng::fboss::bgp::thrift::TVrfPeerInfo> getVrfPeerInfos();
 
   /* Get egress statistics on all peers. */
   std::vector<neteng::fboss::bgp::thrift::TPeerEgressStats> getPeerEgressStats(

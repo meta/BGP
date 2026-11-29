@@ -2642,6 +2642,20 @@ uint64_t RibBase::getNumPrefixes(VrfId vrfId) {
   });
   return count;
 }
+
+std::map<VrfId, TVrfRibInfo> RibBase::getVrfRibInfos() {
+  std::map<VrfId, TVrfRibInfo> infos;
+  evb_.runImmediatelyOrRunInEventBaseThreadAndWait([&]() {
+    for (const auto& [vrfId, vrf] : ribVrfs_) {
+      auto& info = infos[vrfId];
+      info.num_prefixes_ipv4() = vrf->ribCounters().totalPrefixes(true);
+      info.num_prefixes_ipv6() = vrf->ribCounters().totalPrefixes(false);
+      info.rib_version() = vrf->ribVersion();
+    }
+  });
+  return infos;
+}
+
 std::vector<TRibEntry> RibBase::getRibEntriesForCommunities(
     TBgpAfi afi,
     const std::vector<nettools::bgplib::BgpAttrCommunityC>& communities,

@@ -363,6 +363,16 @@ class BgpServiceBase
           facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupInfoInVrfRequest>
           request) override;
 
+  /*
+   * List every VRF known to the RIB or PeerManager. Reads each module on its
+   * own event base and merges the results by VRF ID.
+   */
+  folly::coro::Task<
+      std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TGetVrfsResponse>>
+  co_getVrfs(
+      std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TGetVrfsRequest>
+          request) override;
+
   /* ====== End of VRF aware ====== */
 
   folly::coro::Task<std::unique_ptr<

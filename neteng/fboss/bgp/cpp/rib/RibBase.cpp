@@ -325,6 +325,12 @@ void RibBase::stop() noexcept {
 void RibBase::cancelAndJoinTasks() noexcept {
   XLOG(INFO, "[Exit] Cancel and stop all coroutines");
   folly::coro::blockingWait(asyncScope_.cancelAndJoinAsync());
+  // RibVrf::stop() cancels evb timers, so it runs on the evb.
+  evb_.runImmediatelyOrRunInEventBaseThreadAndWait([this]() {
+    for (auto& [_, ribVrf] : ribVrfs_) {
+      ribVrf->stop();
+    }
+  });
 }
 
 /**
@@ -752,6 +758,17 @@ void RibBase::processRibInInitialPathComputation(
         ERR,
         "Ignoring RibInInitialPathComputation for non-existent VRF {}",
         vrfId);
+    return;
+  }
+
+  /*
+   * A stopped VRF schedules no more work (RibVrf::stop()). Like
+   * schedulePrepareFibProgrammingTimer() for fibBatchTimer_, it arms neither
+   * nexthopResolutionTimer_ nor the initial full-sync.
+   */
+  if (vrf->isStopped()) {
+    XLOGF(
+        INFO, "Ignoring RibInInitialPathComputation for stopped VRF {}", vrfId);
     return;
   }
 

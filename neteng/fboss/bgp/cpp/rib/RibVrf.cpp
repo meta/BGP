@@ -386,8 +386,49 @@ size_t RibVrf::populateFibBatch(Fib* FOLLY_NONNULL fib) {
   return toFibTotal;
 }
 
+void RibVrf::stop() noexcept {
+  /*
+   * RibBase::deleteVrf() and RibBase::cancelAndJoinTasks() both call stop(),
+   * so a VRF can be stopped twice; the second call does nothing.
+   */
+  if (stopped_) {
+    return;
+  }
+
+  /*
+   * Set the flag first: schedulePrepareFibProgrammingTimer(),
+   * VrfProgrammingRequests::push() and
+   * RibBase::processRibInInitialPathComputation() check it, so neither timer is
+   * armed again and no FIB programming is scheduled for this VRF from here on.
+   */
+  stopped_ = true;
+
+  /*
+   * Both timer callbacks capture this VRF. Cancelling them on the owner's
+   * EventBase keeps them from running after the VRF is destroyed.
+   */
+  fibBatchTimer_->cancelTimeout();
+  nexthopResolutionTimer_->cancelTimeout();
+
+  /*
+   * Drop a queued FIB programming request, so the FIB programming loop never
+   * pops this VRF. The hook also unlinks itself when the VRF is destroyed;
+   * unlinking here covers a VRF that is stopped but still alive.
+   */
+  if (programmingRequestHook_.is_linked()) {
+    programmingRequestHook_.unlink();
+  }
+
+  /*
+   * Release the per-VRF RIB state: RIB entries, FIB nexthop sets, counters and
+   * local routes.
+   */
+  clear();
+}
+
 void RibVrf::schedulePrepareFibProgrammingTimer() noexcept {
-  if (owner_.pauseBestPathAndFibProgramming_ || fibBatchTimer_->isScheduled()) {
+  if (stopped_ || owner_.pauseBestPathAndFibProgramming_ ||
+      fibBatchTimer_->isScheduled()) {
     /*
      * Best path selection and Fib programming is paused or timer has been
      * scheduled already
@@ -400,7 +441,7 @@ void RibVrf::schedulePrepareFibProgrammingTimer() noexcept {
 }
 
 void RibVrf::VrfProgrammingRequests::push(RibVrf& vrf) noexcept {
-  if (vrf.programmingRequestHook_.is_linked()) {
+  if (vrf.stopped_ || vrf.programmingRequestHook_.is_linked()) {
     return;
   }
   requests.push_back(vrf);

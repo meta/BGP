@@ -553,7 +553,8 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
 
  protected:
   /*
-   * [Exit] Step 1: request cancellation of and join all tasks in asyncScope_.
+   * [Exit] Step 1: request cancellation of and join all tasks in asyncScope_,
+   * then stop every RibVrf (RibVrf::stop()).
    * After this returns no Rib coroutine is running, so timers and data
    * structures they may access can be destroyed safely in the steps that
    * follow.

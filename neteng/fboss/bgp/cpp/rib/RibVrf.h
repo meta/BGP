@@ -59,6 +59,18 @@ class RibVrf final {
     return vrfId_;
   }
 
+  /*
+   * Stops all work on this VRF so that it can be destroyed: no FIB programming
+   * is scheduled afterwards, both timers are cancelled, any pending FIB
+   * programming request is dropped, and then the VRF is cleared. Idempotent.
+   * Runs on the owner's event base.
+   */
+  void stop() noexcept;
+
+  bool isStopped() const noexcept {
+    return stopped_;
+  }
+
   folly::F14NodeMap<folly::CIDRNetwork, RibEntry>& ribEntries() noexcept {
     return ribEntries_;
   }
@@ -263,6 +275,9 @@ class RibVrf final {
 
   // Identifies the routing table owned by this context.
   const VrfId vrfId_;
+
+  // Set by stop(); no FIB programming is scheduled once set.
+  bool stopped_{false};
 
   // RIB that owns this VRF.
   RibBase& owner_;

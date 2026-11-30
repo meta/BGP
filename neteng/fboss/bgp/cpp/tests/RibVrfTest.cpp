@@ -17,6 +17,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include <folly/CancellationToken.h>
@@ -28,6 +29,17 @@
 #include <folly/coro/Timeout.h>
 #include <folly/futures/Future.h>
 #include <gtest/gtest.h>
+
+/*
+ * Lets the tests call the protected RibBase::cancelAndJoinTasks() and
+ * processRibInInitialPathComputation().
+ */
+#define RibBase_TEST_FRIENDS                             \
+  FRIEND_TEST(                                           \
+      VrfProgrammingRequestsTest,                        \
+      CancelAndJoinTasksStopsEveryVrfOnEventBaseThread); \
+  FRIEND_TEST(                                           \
+      VrfProgrammingRequestsTest, StoppedVrfIgnoresInitialPathComputation);
 
 #include "neteng/fboss/bgp/cpp/common/Consts.h"
 #include "neteng/fboss/bgp/cpp/lib/BgpStructs.h"
@@ -169,6 +181,89 @@ CO_TEST_F(VrfProgrammingRequestsTest, CancellationEndsWaitingPop) {
   RibVrf vrf1{1, owner_};
   requests.push(vrf1);
   EXPECT_EQ(1, (co_await requests.pop()).vrfId());
+}
+
+CO_TEST_F(VrfProgrammingRequestsTest, StoppedVrfIsDroppedAndNotRequeued) {
+  RibVrf::VrfProgrammingRequests requests;
+  RibVrf vrf1{1, owner_};
+  RibVrf vrf2{2, owner_};
+  requests.push(vrf1);
+  requests.push(vrf2);
+
+  vrf1.stop();
+
+  EXPECT_EQ(2, (co_await requests.pop()).vrfId());
+  requests.push(vrf1);
+  EXPECT_TRUE(requests.requests.empty());
+}
+
+TEST_F(VrfProgrammingRequestsTest, StopCancelsTimersAndClearsVrf) {
+  RibVrf vrf{1, owner_};
+  const auto prefix = folly::IPAddress::createNetwork("10.0.0.0/24");
+  vrf.ribEntries().emplace(prefix, RibEntry(prefix));
+  vrf.fibBatchTimer()->scheduleTimeout(std::chrono::hours(1));
+  vrf.nexthopResolutionTimer()->scheduleTimeout(std::chrono::hours(1));
+
+  vrf.stop();
+
+  EXPECT_TRUE(vrf.isStopped());
+  EXPECT_FALSE(vrf.fibBatchTimer()->isScheduled());
+  EXPECT_FALSE(vrf.nexthopResolutionTimer()->isScheduled());
+  EXPECT_TRUE(vrf.ribEntries().empty());
+
+  vrf.schedulePrepareFibProgrammingTimer();
+  EXPECT_FALSE(vrf.fibBatchTimer()->isScheduled());
+
+  // A second stop is a no-op.
+  vrf.stop();
+}
+
+TEST_F(
+    VrfProgrammingRequestsTest,
+    CancelAndJoinTasksStopsEveryVrfOnEventBaseThread) {
+  const std::vector<RibVrf*> vrfs{
+      &owner_.createVrf(fboss::kDefaultVrf),
+      &owner_.createVrf(1),
+      &owner_.createVrf(2),
+  };
+  std::thread eventBaseThread(
+      [this]() { owner_.getEventBase().loopForever(); });
+  owner_.getEventBase().waitUntilRunning();
+  owner_.getEventBase().runInEventBaseThreadAndWait([&]() {
+    for (auto* vrf : vrfs) {
+      ASSERT_TRUE(vrf->fibBatchTimer()->scheduleTimeout(std::chrono::hours(1)));
+      ASSERT_TRUE(vrf->nexthopResolutionTimer()->scheduleTimeout(
+          std::chrono::hours(1)));
+    }
+  });
+
+  owner_.cancelAndJoinTasks();
+
+  owner_.getEventBase().runInEventBaseThreadAndWait([&]() {
+    for (auto* vrf : vrfs) {
+      EXPECT_TRUE(vrf->isStopped());
+      EXPECT_FALSE(vrf->fibBatchTimer()->isScheduled());
+      EXPECT_FALSE(vrf->nexthopResolutionTimer()->isScheduled());
+    }
+  });
+  owner_.getEventBase().terminateLoopSoon();
+  eventBaseThread.join();
+}
+
+/*
+ * A stopped VRF ignores RibInInitialPathComputation: it neither arms
+ * nexthopResolutionTimer_ nor runs the initial full-sync.
+ */
+TEST_F(VrfProgrammingRequestsTest, StoppedVrfIgnoresInitialPathComputation) {
+  constexpr VrfId kVrfId{1};
+  auto& vrf = owner_.createVrf(kVrfId);
+  vrf.stop();
+
+  owner_.processRibInInitialPathComputation(kVrfId, std::chrono::hours(1));
+
+  EXPECT_FALSE(vrf.nexthopResolutionTimer()->isScheduled());
+  EXPECT_FALSE(vrf.pendingInitialPathComputation());
+  EXPECT_FALSE(vrf.ribEoRReceived());
 }
 
 } // namespace facebook::bgp

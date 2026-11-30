@@ -286,6 +286,14 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   // Create the routing table for `vrfId`, or return it if it already exists.
   RibVrf& createVrf(VrfId vrfId);
 
+  /*
+   * Delete the routing table for `vrfId`; an absent table counts as deleted.
+   * Throws BgpError for the default or quarantine VRF, and for a table that
+   * still has RIB entries. Stops the table (RibVrf::stop()) before it is
+   * erased. Runs on the RIB EventBase.
+   */
+  void deleteVrf(VrfId vrfId);
+
   // Return the routing table for `vrfId`, or nullptr if it does not exist.
   RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) noexcept;
   const RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) const noexcept;

@@ -247,6 +247,30 @@ const RibVrf* FOLLY_NULLABLE RibBase::findVrf(VrfId vrfId) const noexcept {
   return it == ribVrfs_.end() ? nullptr : it->second.get();
 }
 
+void RibBase::deleteVrf(VrfId vrfId) {
+  if (vrfId == fboss::kDefaultVrf || vrfId == fboss::kQuarantineVrfId) {
+    throw BgpError(fmt::format("Cannot delete reserved VRF {}", vrfId));
+  }
+  auto it = ribVrfs_.find(vrfId);
+  if (it == ribVrfs_.end()) {
+    return;
+  }
+  /*
+   * RIB entries hold every route of the VRF, and a withdrawn route keeps its
+   * entry until FIB confirms the withdrawal. An empty table therefore has
+   * nothing left in FIB.
+   */
+  if (const auto numRoutes = it->second->ribEntries().size()) {
+    throw BgpError(
+        fmt::format(
+            "Cannot delete VRF {} with {} remaining routes", vrfId, numRoutes));
+  }
+  it->second->stop();
+  ribVrfs_.erase(it);
+
+  XLOGF(INFO, "Removed the RIB context for VRF {}", vrfId);
+}
+
 RibBase::~RibBase() {
   /*
    * Cancel the nexthop-resolution timer so its callback (which captures `this`)

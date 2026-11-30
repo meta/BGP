@@ -30,9 +30,14 @@
   FRIEND_TEST(RibFixture, PauseAndResumeBestPathAndFibProgrammingTest);       \
   FRIEND_TEST(RibFixture, DefaultStateAndPauseBestPathAndFibProgrammingTest); \
   FRIEND_TEST(RibFixture, FibSyncReqWhilePausedTest);                         \
-  FRIEND_TEST(RibFixture, FibFlushedCounterTest);
+  FRIEND_TEST(RibFixture, FibFlushedCounterTest);                             \
+  FRIEND_TEST(RibFixture, DeleteVrfDeletesOnlyEmptyUnprotectedContexts);      \
+  FRIEND_TEST(RibFixture, DeleteVrfKeepsContextWithRoutes);                   \
+  FRIEND_TEST(RibFixture, DeleteVrfStopsPendingWork);                         \
+  FRIEND_TEST(RibFixture, FibProgrammedMessageForDeletedVrfIsIgnored);
 
 #include "neteng/fboss/bgp/cpp/BgpServiceUtil.h"
+#include "neteng/fboss/bgp/cpp/common/BgpError.h"
 #include "neteng/fboss/bgp/cpp/rib/RibBase.h"
 #include "neteng/fboss/bgp/cpp/rib/Utils.h"
 #include "neteng/fboss/bgp/cpp/stats/StatsBase.h"
@@ -1094,6 +1099,94 @@ TEST_F(RibFixture, FibFlushedCounterTest) {
       ASSERT_EVENTUALLY_GT(afterCounter, beforeCounter);
     });
   }
+}
+
+namespace {
+constexpr VrfId kRemovedVrf{5};
+constexpr VrfId kOtherVrf{6};
+constexpr std::chrono::seconds kNeverFiringTimeout{3600};
+} // namespace
+
+/*
+ * deleteVrf drops only an empty, unprotected context and is idempotent. Other
+ * contexts, including the default VRF, are left intact.
+ */
+TEST_F(RibFixture, DeleteVrfDeletesOnlyEmptyUnprotectedContexts) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    // Absent context: success, and repeatable.
+    EXPECT_NO_THROW(rib_->deleteVrf(kRemovedVrf));
+    EXPECT_NO_THROW(rib_->deleteVrf(kRemovedVrf));
+
+    // Protected VRFs are rejected and keep their context.
+    auto* defaultVrf = rib_->findVrf(fboss::kDefaultVrf);
+    ASSERT_NE(nullptr, defaultVrf);
+    EXPECT_THROW(rib_->deleteVrf(fboss::kDefaultVrf), BgpError);
+    EXPECT_THROW(rib_->deleteVrf(fboss::kQuarantineVrfId), BgpError);
+    EXPECT_EQ(defaultVrf, rib_->findVrf(fboss::kDefaultVrf));
+
+    // An empty created context is deleted, and can be created again.
+    rib_->createVrf(kRemovedVrf);
+    auto& other = rib_->createVrf(kOtherVrf);
+    ASSERT_NE(nullptr, rib_->findVrf(kRemovedVrf));
+    rib_->deleteVrf(kRemovedVrf);
+    EXPECT_EQ(nullptr, rib_->findVrf(kRemovedVrf));
+    EXPECT_EQ(&other, rib_->findVrf(kOtherVrf));
+    EXPECT_EQ(defaultVrf, rib_->findVrf(fboss::kDefaultVrf));
+    rib_->createVrf(kRemovedVrf);
+    EXPECT_NE(nullptr, rib_->findVrf(kRemovedVrf));
+
+    // Deletion is repeatable after the context is gone.
+    rib_->deleteVrf(kRemovedVrf);
+    EXPECT_NO_THROW(rib_->deleteVrf(kRemovedVrf));
+    EXPECT_EQ(nullptr, rib_->findVrf(kRemovedVrf));
+    EXPECT_EQ(&other, rib_->findVrf(kOtherVrf));
+  });
+}
+
+// deleteVrf rejects a context that still has RIB entries and keeps it.
+TEST_F(RibFixture, DeleteVrfKeepsContextWithRoutes) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    auto& vrf = rib_->createVrf(kRemovedVrf);
+    vrf.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
+    EXPECT_THROW(rib_->deleteVrf(kRemovedVrf), BgpError);
+    EXPECT_EQ(&vrf, rib_->findVrf(kRemovedVrf));
+    EXPECT_FALSE(vrf.isStopped());
+
+    vrf.ribEntries().clear();
+    EXPECT_NO_THROW(rib_->deleteVrf(kRemovedVrf));
+    EXPECT_EQ(nullptr, rib_->findVrf(kRemovedVrf));
+  });
+}
+
+/*
+ * A context with no RIB entries is deleted even with scheduled timers and a
+ * linked FIB programming request: RibVrf::stop() cancels and drops them.
+ */
+TEST_F(RibFixture, DeleteVrfStopsPendingWork) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    auto& vrf = rib_->createVrf(kRemovedVrf);
+    vrf.fibBatchTimer()->scheduleTimeout(kNeverFiringTimeout);
+    vrf.nexthopResolutionTimer()->scheduleTimeout(kNeverFiringTimeout);
+    rib_->fibProgrammingRequests_.push(vrf);
+    ASSERT_EQ(1, rib_->fibProgrammingRequests_.requests.size());
+
+    EXPECT_NO_THROW(rib_->deleteVrf(kRemovedVrf));
+    EXPECT_EQ(nullptr, rib_->findVrf(kRemovedVrf));
+    EXPECT_TRUE(rib_->fibProgrammingRequests_.requests.empty());
+  });
+}
+
+// A FIB completion that arrives after its VRF is deleted is dropped.
+TEST_F(RibFixture, FibProgrammedMessageForDeletedVrfIsIgnored) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    rib_->createVrf(kRemovedVrf);
+    rib_->deleteVrf(kRemovedVrf);
+
+    const Fib::FibProgrammedMessage msg(
+        kRemovedVrf, Fib::FibProgrammedPfxs{}, false /* isSync */);
+    EXPECT_NO_THROW(rib_->handleFibProgrammedMessage(msg));
+    EXPECT_EQ(nullptr, rib_->findVrf(kRemovedVrf));
+  });
 }
 
 } // namespace bgp

@@ -41,15 +41,17 @@
  * co_getNumPrefixes without a running RIB evb -- the exit guard short-circuits
  * before the evb hop.
  */
-#define BgpServiceBase_TEST_FRIENDS                                          \
-  FRIEND_TEST(                                                               \
-      BgpServiceBaseTestFixture,                                             \
-      GetRibVersionAndNumPrefixesReturnNegativeOnExit);                      \
-  FRIEND_TEST(BgpServiceBaseTestFixture, GetFibOutPrefixThrowsOnExit);       \
-  FRIEND_TEST(BgpServiceBaseTestFixture, GetFibNexthopDatabaseThrowsOnExit); \
-  FRIEND_TEST(BgpServiceBaseTestFixture, GetAdjRibStatsReturnsEmptyOnExit);  \
-  FRIEND_TEST(BgpCreateVrfRpcTest, RejectsOnExit);                           \
-  FRIEND_TEST(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak);
+#define BgpServiceBase_TEST_FRIENDS                                            \
+  FRIEND_TEST(                                                                 \
+      BgpServiceBaseTestFixture,                                               \
+      GetRibVersionAndNumPrefixesReturnNegativeOnExit);                        \
+  FRIEND_TEST(BgpServiceBaseTestFixture, GetFibOutPrefixThrowsOnExit);         \
+  FRIEND_TEST(BgpServiceBaseTestFixture, GetFibNexthopDatabaseThrowsOnExit);   \
+  FRIEND_TEST(BgpServiceBaseTestFixture, GetAdjRibStatsReturnsEmptyOnExit);    \
+  FRIEND_TEST(BgpCreateVrfRpcTest, RejectsOnExit);                             \
+  FRIEND_TEST(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak); \
+  FRIEND_TEST(BgpDeleteVrfRpcTest, RejectsOnExit);                             \
+  FRIEND_TEST(BgpDeleteVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak);
 
 #define PeerManager_TEST_FRIENDS friend class BgpServiceDCPeerPolicyTestFixture;
 
@@ -508,19 +510,24 @@ TEST_F(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak) {
   EXPECT_EQ(nullptr, getContexts(kCreationVrfId).peer);
 }
 
-TEST_F(BgpCreateVrfRpcTest, CreatesTheRibContextAndRepeatsIdempotently) {
-  /* The default and quarantine contexts may already exist; they are reused. */
-  for (const auto id : {0, 1, kCreationVrfId}) {
+/* BGP++ owns the default and quarantine VRFs; createVrf leaves them as is. */
+TEST_F(BgpCreateVrfRpcTest, RejectsDefaultAndQuarantineVrfs) {
+  for (const auto id : {0, 1}) {
     const auto before = getContexts(id).rib;
-    client_->sync_createVrf(id);
-    const auto created = getContexts(id).rib;
-    ASSERT_NE(nullptr, created);
-    if (before) {
-      EXPECT_EQ(before, created);
-    }
-    client_->sync_createVrf(id);
-    EXPECT_EQ(created, getContexts(id).rib);
+    EXPECT_THROW(client_->sync_createVrf(id), thrift::BgpBaseError);
+    EXPECT_EQ(before, getContexts(id).rib);
   }
+  EXPECT_NE(nullptr, getContexts(0).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpCreateVrfRpcTest, CreatesTheRibContextAndRepeatsIdempotently) {
+  ASSERT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  client_->sync_createVrf(kCreationVrfId);
+  const auto created = getContexts(kCreationVrfId).rib;
+  ASSERT_NE(nullptr, created);
+  client_->sync_createVrf(kCreationVrfId);
+  EXPECT_EQ(created, getContexts(kCreationVrfId).rib);
   /* No PeerManagerVrf is created while BGP does not run inside a VRF. */
   EXPECT_EQ(nullptr, getContexts(kCreationVrfId).peer);
   EXPECT_EQ(0, service_->numRequestsInExecution());
@@ -549,6 +556,114 @@ TEST_F(BgpCreateVrfRpcTest, CancelledRequestStillCreatesTheRibContext) {
       folly::coro::co_withCancellation(
           cancellation.getToken(), service_->co_createVrf(kCreationVrfId)));
   EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+/* The deletion RPC tests reuse the creation fixture's service and EventBases.
+ */
+class BgpDeleteVrfRpcTest : public BgpCreateVrfRpcTest {};
+
+TEST_F(BgpDeleteVrfRpcTest, RejectsInvalidAndProtectedRequests) {
+  client_->sync_createVrf(kCreationVrfId);
+  constexpr int32_t kNegativeVrfId = -1;
+  EXPECT_THROW(client_->sync_deleteVrf(kNegativeVrfId), thrift::BgpBaseError);
+
+  /* The protected VRFs are rejected and keep their contexts. */
+  for (const auto id : {0, 1}) {
+    const auto before = getContexts(id);
+    EXPECT_THROW(client_->sync_deleteVrf(id), thrift::BgpBaseError);
+    const auto after = getContexts(id);
+    EXPECT_EQ(before.rib, after.rib);
+    EXPECT_EQ(before.peer, after.peer);
+  }
+  EXPECT_NE(nullptr, getContexts(0).rib);
+  EXPECT_NE(nullptr, getContexts(0).peer);
+  EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpDeleteVrfRpcTest, RejectsOnExit) {
+  client_->sync_createVrf(kCreationVrfId);
+  service_->exitInitiated_.store(true, std::memory_order_relaxed);
+  EXPECT_THROW(client_->sync_deleteVrf(kCreationVrfId), thrift::BgpBaseError);
+  EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpDeleteVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak) {
+  client_->sync_createVrf(kCreationVrfId);
+  service_->setThriftProtection(true);
+  service_->allowedWindow_ = 0;
+  service_->setRejectRequestWindow(0);
+  service_->incrRequestsInExecution();
+  SCOPE_EXIT {
+    service_->decrRequestsInExecution();
+  };
+  EXPECT_THROW(client_->sync_deleteVrf(kCreationVrfId), thrift::BgpBaseError);
+  EXPECT_EQ(1, service_->numRequestsInExecution());
+  EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+}
+
+TEST_F(BgpDeleteVrfRpcTest, AbsentVrfSucceedsAndRepeats) {
+  EXPECT_NO_THROW(client_->sync_deleteVrf(kCreationVrfId));
+  EXPECT_NO_THROW(client_->sync_deleteVrf(kCreationVrfId));
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpDeleteVrfRpcTest, RemovesTheRibContextAndKeepsOthers) {
+  constexpr auto kOtherVrfId = kCreationVrfId + 1;
+  client_->sync_createVrf(kCreationVrfId);
+  client_->sync_createVrf(kOtherVrfId);
+  const auto other = getContexts(kOtherVrfId).rib;
+  ASSERT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  ASSERT_NE(nullptr, other);
+
+  client_->sync_deleteVrf(kCreationVrfId);
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(other, getContexts(kOtherVrfId).rib);
+  EXPECT_NE(nullptr, getContexts(0).rib);
+  EXPECT_NE(nullptr, getContexts(0).peer);
+  EXPECT_THAT(
+      logHandler_->getMessageValues(),
+      Contains(HasSubstr(
+          fmt::format(
+              "Successfully deleted RibVrf context for VRF: {}",
+              kCreationVrfId))));
+
+  /* Deletion is repeatable, and the VRF can be created again. */
+  EXPECT_NO_THROW(client_->sync_deleteVrf(kCreationVrfId));
+  client_->sync_createVrf(kCreationVrfId);
+  EXPECT_NE(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpDeleteVrfRpcTest, RibInUseRejectionKeepsTheRibContext) {
+  client_->sync_createVrf(kCreationVrfId);
+  const auto before = getContexts(kCreationVrfId).rib;
+  ASSERT_NE(nullptr, before);
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [&] { before->ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1)); });
+
+  EXPECT_THROW(client_->sync_deleteVrf(kCreationVrfId), thrift::BgpBaseError);
+  EXPECT_EQ(before, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+
+  /* A repeated request removes the context once it is empty. */
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [&] { before->ribEntries().clear(); });
+  client_->sync_deleteVrf(kCreationVrfId);
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+}
+
+TEST_F(BgpDeleteVrfRpcTest, CancelledRequestStillDeletesTheRibContext) {
+  client_->sync_createVrf(kCreationVrfId);
+  folly::CancellationSource cancellation;
+  cancellation.requestCancellation();
+  folly::coro::blockingWait(
+      folly::coro::co_withCancellation(
+          cancellation.getToken(), service_->co_deleteVrf(kCreationVrfId)));
+  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
   EXPECT_EQ(0, service_->numRequestsInExecution());
 }
 

@@ -88,6 +88,12 @@ class BgpServiceBase
   folly::coro::Task<void> co_createVrf(int32_t vrfId) override;
 
   /**
+   * Remove the empty RIB context for the VRF; a context that is already absent
+   * is success. Return only after it is absent.
+   */
+  folly::coro::Task<void> co_deleteVrf(int32_t vrfId) override;
+
+  /**
    * [Logging]
    *
    * Dynamically set log level for BGP (i.e., change log level without
@@ -878,6 +884,15 @@ class BgpServiceBase
   uint32_t rejectWindow_{120000};
 
   bool thriftProtectionEnabled_{false};
+
+ private:
+  /*
+   * Returns the rejection of a createVrf or deleteVrf request whose VRF ID is
+   * negative, the default VRF or the quarantine VRF, or that arrives while the
+   * service is exiting. The caller has already passed request protection and
+   * holds its in-execution count.
+   */
+  std::optional<thrift::BgpBaseError> checkVrfRequest(int32_t vrfId) const;
 
 #ifdef BgpServiceBase_TEST_FRIENDS
   BgpServiceBase_TEST_FRIENDS

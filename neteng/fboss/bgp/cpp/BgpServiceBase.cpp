@@ -207,32 +207,54 @@ bool BgpServiceBase::continueExecution(bool allowSuspend) noexcept {
   return true;
 }
 
+namespace {
+
+/* Error for a createVrf or deleteVrf request that is rejected before any step.
+ */
+thrift::BgpBaseError requestRejectWrapper(int32_t vrfId, const char* reason) {
+  thrift::BgpBaseError error;
+  error.message() = fmt::format("VRF {} request rejected: {}", vrfId, reason);
+  return error;
+}
+
+} // namespace
+
+std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfRequest(
+    int32_t vrfId) const {
+  if (vrfId < 0) {
+    return requestRejectWrapper(vrfId, "the VRF ID must be non-negative");
+  }
+
+  /*
+   * BGP++ owns the default and quarantine VRFs, so the VRF RPCs never create
+   * or delete them.
+   */
+  if (vrfId == fboss::kDefaultVrf || vrfId == fboss::kQuarantineVrfId) {
+    return requestRejectWrapper(
+        vrfId, "the default and quarantine VRFs cannot be created or deleted");
+  }
+
+  if (exitInitiated_.load(std::memory_order_relaxed)) {
+    return requestRejectWrapper(vrfId, "the BGP service is exiting");
+  }
+
+  return std::nullopt;
+}
+
 folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
   auto log = LOG_THRIFT_CALL(INFO, vrfId);
 
-  const auto requestRejectWrapper = [vrfId](const char* reason) {
-    thrift::BgpBaseError error;
-    error.message() = fmt::format("VRF {} request rejected: {}", vrfId, reason);
-    return error;
-  };
-
   if (!continueExecution(/*allowSuspend=*/true)) {
     co_yield folly::coro::co_error(
-        requestRejectWrapper("request protection is active"));
+        requestRejectWrapper(vrfId, "request protection is active"));
   }
 
   SCOPE_EXIT {
     decrRequestsInExecution();
   };
 
-  if (vrfId < 0) {
-    co_yield folly::coro::co_error(
-        requestRejectWrapper("the VRF ID must be non-negative"));
-  }
-
-  if (exitInitiated_.load(std::memory_order_relaxed)) {
-    co_yield folly::coro::co_error(
-        requestRejectWrapper("the BGP service is exiting"));
+  if (auto rejection = checkVrfRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
   }
 
   XLOGF(INFO, "[Thrift Request] creating VRF context for {}", vrfId);
@@ -254,6 +276,42 @@ folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
    */
 
   XLOGF(INFO, "Successfully created RibVrf context for VRF: {}", vrfId);
+}
+
+folly::coro::Task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
+  auto log = LOG_THRIFT_CALL(INFO, vrfId);
+
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "request protection is active"));
+  }
+
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+
+  if (auto rejection = checkVrfRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
+  }
+
+  XLOGF(INFO, "[Thrift Request] deleting VRF context for {}", vrfId);
+
+  /*
+   * The step has no timeout and does not observe cancellation, so the reply is
+   * sent only after the RIB context is absent.
+   */
+  co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
+        rib_.deleteVrf(VrfId(vrfId));
+        co_return;
+      }));
+
+  /*
+   * No PeerManagerVrf is removed, because createVrf creates none. Remove it
+   * here when BGP-in-VRF support is needed.
+   */
+  XLOGF(INFO, "Successfully deleted RibVrf context for VRF: {}", vrfId);
 }
 
 // fboss config bgp (display running config)

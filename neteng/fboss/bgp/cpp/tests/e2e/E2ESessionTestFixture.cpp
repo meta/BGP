@@ -21,7 +21,6 @@
 #include <thread>
 
 #include "neteng/fboss/bgp/cpp/config/ConfigManager.h"
-#include "neteng/fboss/bgp/cpp/tests/PeerManagerTestUtils.h"
 
 using facebook::nettools::bgplib::BgpPeerDisplayInfo;
 using facebook::nettools::bgplib::BgpPeerId;

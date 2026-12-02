@@ -25,7 +25,7 @@
 
 #include <folly/Random.h>
 #include <folly/fibers/EventBaseLoopController.h>
-#include <folly/io/async/test/SocketPair.h>
+#include <folly/io/async/testing/SocketPair.h>
 
 #include <fbzmq/zmq/Socket.h>
 

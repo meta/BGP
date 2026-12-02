@@ -22,7 +22,7 @@
 #include <folly/init/Init.h>
 #include <folly/io/IOBuf.h>
 #include <folly/io/async/EventBase.h>
-#include <folly/io/async/test/SocketPair.h>
+#include <folly/io/async/testing/SocketPair.h>
 #include <folly/logging/xlog.h>
 #include <gflags/gflags.h>
 #include <gtest/gtest.h>

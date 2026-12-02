@@ -60,7 +60,7 @@ class MockFiberBgpPeer;
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/GmockHelpers.h>
 #include <folly/fibers/FiberManagerMap.h>
-#include <folly/io/async/test/SocketPair.h>
+#include <folly/io/async/testing/SocketPair.h>
 
 #include "common/network/AddressUtil.h"
 #include "fboss/agent/Constants.h"

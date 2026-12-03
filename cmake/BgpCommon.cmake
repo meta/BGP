@@ -121,6 +121,8 @@ thrift_add_library(
   LANGUAGE cpp2
   SERVICES
     FacebookService
+  DEPENDS
+    fb303::fb303_thrift_cpp
   OPTIONS
     json
 )

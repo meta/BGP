@@ -259,7 +259,7 @@ TEST_F(FsdbSyncerTests, LifecycleUsesCallerOwnedEventBase) {
   folly::ScopedEventBaseThread syncerThread;
   auto syncer = std::make_unique<FsdbSyncer>(*syncerThread.getEventBase());
 
-  syncerThread.getEventBase()->runInEventBaseThreadAndWait(
+  syncerThread.getEventBaseKeepAlive()->runInEventBaseThreadAndWait(
       [&syncer]() { syncer->start(); });
   EXPECT_TRUE(publisherCreated(*syncer));
 
@@ -269,7 +269,7 @@ TEST_F(FsdbSyncerTests, LifecycleUsesCallerOwnedEventBase) {
   syncer.reset();
 
   bool callbackRan{false};
-  syncerThread.getEventBase()->runInEventBaseThreadAndWait(
+  syncerThread.getEventBaseKeepAlive()->runInEventBaseThreadAndWait(
       [&callbackRan]() { callbackRan = true; });
   EXPECT_TRUE(callbackRan);
 }

@@ -20,9 +20,11 @@
 #include <functional>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 #include <folly/CancellationToken.h>
 #include <folly/ScopeGuard.h>
+#include <folly/coro/Baton.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Invoke.h>
 #include <folly/coro/Task.h>
@@ -53,10 +55,16 @@
   FRIEND_TEST(BgpDeleteVrfRpcTest, RejectsOnExit);                             \
   FRIEND_TEST(BgpDeleteVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak);
 
-#define PeerManager_TEST_FRIENDS friend class BgpServiceDCPeerPolicyTestFixture;
+#define PeerManager_TEST_FRIENDS                  \
+  friend class BgpServiceDCPeerPolicyTestFixture; \
+  friend class BgpServiceDCQueuedPeerPolicyTestFixture;
+
+#define AdjRib_TEST_FRIENDS \
+  friend class BgpServiceDCQueuedPeerPolicyTestFixture;
 
 #include "neteng/fboss/bgp/cpp/BgpServiceBase.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceDC.h"
+#include "neteng/fboss/bgp/cpp/adjrib/AdjRib.h"
 #include "neteng/fboss/bgp/cpp/config/ConfigManager.h"
 #include "neteng/fboss/bgp/cpp/peer/PeerManagerBase.h"
 #include "neteng/fboss/bgp/cpp/stats/StatsBase.h"
@@ -291,6 +299,285 @@ class BgpServiceDCPeerPolicyTestFixture : public BgpServiceBaseTestFixture {
   std::unique_ptr<apache::thrift::ScopedServerInterfaceThread> server_;
   std::unique_ptr<apache::thrift::Client<TBgpService>> client_;
 };
+
+class BgpServiceDCQueuedPeerPolicyTestFixture
+    : public BgpServiceDCPeerPolicyTestFixture,
+      public ::testing::WithParamInterface<bool> {
+ public:
+  void SetUp() override {
+    BgpServiceDCPeerPolicyTestFixture::SetUp();
+    for (const auto& address : {kPeerAddr1, kPeerAddr2}) {
+      nettools::bgplib::BgpPeerId peerId{address, 1};
+      auto adjRib = std::make_shared<AdjRib>(
+          peerId,
+          config_->getPeeringParamsForPeer(
+              *config_->getPeerToConfig().at(address)),
+          peerManager_->getEventBase(),
+          ribInQ_,
+          fromAdjRibQ_,
+          std::make_shared<folly::coro::Baton>(),
+          policyManager_,
+          peerManager_->isSafeModeOn_,
+          std::nullopt,
+          std::nullopt,
+          nullptr,
+          std::nullopt,
+          configManager_);
+      adjRib->markStateEstablished();
+      adjRib->setPeerState(PeerUpdateState::INIT);
+      adjRib->setInInitialAnnouncement();
+      peerManager_->adjRibs_.emplace(peerId, adjRib);
+      adjRibs_.emplace(address, std::move(adjRib));
+    }
+  }
+
+  void TearDown() override {
+    drainPolicyUpdates();
+    folly::coro::blockingWait(peerManager_->asyncScope_.cancelAndJoinAsync());
+    adjRibs_.clear();
+    BgpServiceDCPeerPolicyTestFixture::TearDown();
+  }
+
+ protected:
+  std::shared_ptr<Config> createConfig() override {
+    auto config =
+        BgpServiceDCPeerPolicyTestFixture::createConfig()->getConfig();
+    thrift::BgpSettingConfig settings;
+    settings.enable_update_group() = GetParam();
+    thrift::UpdateGroupConfig updateGroup;
+    updateGroup.enableSerializeGroupPdu() = GetParam();
+    settings.update_group_config() = std::move(updateGroup);
+    config.bgp_setting_config() = std::move(settings);
+    return std::make_shared<Config>(std::move(config));
+  }
+
+  void drainPolicyUpdates() {
+    auto& evb = peerManager_->getEventBase();
+    bool barrierReached = false;
+    evb.runInEventBaseThread([&] { barrierReached = true; });
+    while (!barrierReached || peerManager_->asyncScope_.remaining() != 0) {
+      evb.loopOnce();
+    }
+  }
+
+  void expectPolicies(
+      const folly::IPAddress& address,
+      const std::optional<std::string>& ingress,
+      const std::optional<std::string>& egress) {
+    const auto& adjRib = adjRibs_.at(address);
+    EXPECT_EQ(ingress, adjRib->getIngressPolicyName());
+    EXPECT_EQ(egress, adjRib->getEgressPolicyName());
+  }
+
+  std::shared_ptr<AdjRib> addLearnedRoute(const folly::IPAddress& address) {
+    auto adjRib = adjRibs_.at(address);
+    auto entry = std::make_unique<AdjRibEntry>(kDefaultPathID);
+    auto path = std::make_shared<BgpPath>();
+    path->setNexthop(kV4Nexthop1);
+    entry->setPreIn(std::move(path));
+    adjRib->adjRibInLiteTree_.insert(
+        kV4Prefix1.first, kV4Prefix1.second, std::move(entry));
+    return adjRib;
+  }
+
+  std::shared_ptr<AdjRib> getAdjRib(const folly::IPAddress& address) {
+    return adjRibs_.at(address);
+  }
+
+  void enableDynamicEvaluation() {
+    peerManager_->enableDynamicPolicyEvaluation_ = true;
+  }
+
+  void expectNoAffectedPeers() {
+    counters_->publishStats();
+    EXPECT_EQ(
+        0, counters_->getCounter(BgpStats::kIngressRoutingPolicyAffectedPeers));
+    EXPECT_EQ(
+        0, counters_->getCounter(BgpStats::kEgressRoutingPolicyAffectedPeers));
+  }
+
+ private:
+  nettools::bgplib::MonitoredBackPressuredQueue<RibInMessage> ribInQ_{
+      nettools::bgplib::kMaxIngressQueueSize};
+  MonitoredMPMCQueue<AdjRib::ObservableMessageT> fromAdjRibQ_;
+  std::map<folly::IPAddress, std::shared_ptr<AdjRib>> adjRibs_;
+};
+
+TEST_P(BgpServiceDCQueuedPeerPolicyTestFixture, LatestAssignmentWins) {
+  PolicyAssignments policies{
+      {kPeerAddr1.str(),
+       {{bgp_policy::DIRECTION::IN, "ingress-policy-1"},
+        {bgp_policy::DIRECTION::OUT, "egress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+  policies.at(kPeerAddr1.str())[bgp_policy::DIRECTION::IN] = "ingress-policy-2";
+  policies.at(kPeerAddr1.str())[bgp_policy::DIRECTION::OUT] = "egress-policy-2";
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+
+  expectPolicies(kPeerAddr1, std::nullopt, std::nullopt);
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "ingress-policy-2", "egress-policy-2");
+  expectPolicies(kPeerAddr2, std::nullopt, std::nullopt);
+}
+
+TEST_P(
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    DisabledDynamicEvaluationDoesNotLeaveIngressPending) {
+  auto adjRib = addLearnedRoute(kPeerAddr1);
+  PolicyAssignments policies{
+      {kPeerAddr1.str(), {{bgp_policy::DIRECTION::IN, "ingress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "ingress-policy-1", std::nullopt);
+  EXPECT_FALSE(adjRib->isPendingIngressPolicyUpdate());
+  expectNoAffectedPeers();
+}
+
+TEST_P(
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    UnchangedSnapshotPreservesPendingWorkWithoutRecounting) {
+  PolicyAssignments policies{
+      {kPeerAddr1.str(),
+       {{bgp_policy::DIRECTION::IN, "ingress-policy-1"},
+        {bgp_policy::DIRECTION::OUT, "egress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+  drainPolicyUpdates();
+
+  enableDynamicEvaluation();
+  auto adjRib = addLearnedRoute(kPeerAddr1);
+  adjRib->setPendingIngressPolicyUpdate(true);
+  adjRib->resetInInitialAnnouncement();
+  adjRib->setPendingEgressPolicyUpdate(true);
+  ASSERT_TRUE(adjRib->isPendingIngressPolicyUpdate());
+  ASSERT_TRUE(adjRib->isEgressPolicyUpdateRequired());
+
+  PolicyAssignments unusedGroupPolicies{
+      {"test-peer-group-2",
+       {{bgp_policy::DIRECTION::IN, "test-ingress-policy"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(
+          client_->co_setPeerGroupsPolicy(unusedGroupPolicies)));
+
+  drainPolicyUpdates();
+  EXPECT_TRUE(adjRib->isPendingIngressPolicyUpdate());
+  EXPECT_TRUE(adjRib->isEgressPolicyUpdateRequired());
+  expectNoAffectedPeers();
+}
+
+TEST_P(
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    DownPeerDoesNotLeaveEgressPending) {
+  auto adjRib = getAdjRib(kPeerAddr1);
+  adjRib->resetInInitialAnnouncement();
+  adjRib->markStateTerminated();
+  adjRib->setPeerState(PeerUpdateState::DOWN);
+  PolicyAssignments policies{
+      {kPeerAddr1.str(), {{bgp_policy::DIRECTION::OUT, "egress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, std::nullopt, "egress-policy-1");
+  EXPECT_FALSE(adjRib->isEgressPolicyUpdateRequired());
+  expectNoAffectedPeers();
+}
+
+TEST_P(BgpServiceDCQueuedPeerPolicyTestFixture, DisjointAssignmentsAreApplied) {
+  for (const auto& [address, ingress, egress] :
+       {std::tuple{kPeerAddr1, "ingress-policy-1", "egress-policy-1"},
+        std::tuple{kPeerAddr2, "ingress-policy-2", "egress-policy-2"}}) {
+    PolicyAssignments policies{
+        {address.str(),
+         {{bgp_policy::DIRECTION::IN, ingress},
+          {bgp_policy::DIRECTION::OUT, egress}}}};
+    ASSERT_EQ(
+        BgpPolicyChangeResult::POLICIES_APPLIED,
+        folly::coro::blockingWait(client_->co_setPeersPolicy(policies)));
+  }
+
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "ingress-policy-1", "egress-policy-1");
+  expectPolicies(kPeerAddr2, "ingress-policy-2", "egress-policy-2");
+}
+
+TEST_P(
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    QueuedGroupAssignmentsPreservePeerOverrides) {
+  PolicyAssignments groupPolicies{
+      {"test-peer-group-1",
+       {{bgp_policy::DIRECTION::IN, "test-ingress-policy"},
+        {bgp_policy::DIRECTION::OUT, "test-egress-policy"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(
+          client_->co_setPeerGroupsPolicy(groupPolicies)));
+  PolicyAssignments peerPolicies{
+      {kPeerAddr1.str(), {{bgp_policy::DIRECTION::OUT, "egress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(peerPolicies)));
+  groupPolicies.at("test-peer-group-1")[bgp_policy::DIRECTION::OUT] =
+      "egress-policy-2";
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(
+          client_->co_setPeerGroupsPolicy(groupPolicies)));
+
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "test-ingress-policy", "egress-policy-1");
+  expectPolicies(kPeerAddr2, "test-ingress-policy", "egress-policy-2");
+}
+
+TEST_P(
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    QueuedUnsetRestoresGroupPolicy) {
+  PolicyAssignments groupPolicies{
+      {"test-peer-group-1",
+       {{bgp_policy::DIRECTION::IN, "test-ingress-policy"},
+        {bgp_policy::DIRECTION::OUT, "test-egress-policy"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(
+          client_->co_setPeerGroupsPolicy(groupPolicies)));
+  PolicyAssignments peerPolicies{
+      {kPeerAddr1.str(), {{bgp_policy::DIRECTION::OUT, "egress-policy-1"}}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(peerPolicies)));
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "test-ingress-policy", "egress-policy-1");
+
+  peerPolicies.at(kPeerAddr1.str())[bgp_policy::DIRECTION::OUT] =
+      "egress-policy-2";
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_setPeersPolicy(peerPolicies)));
+  std::map<std::string, std::set<bgp_policy::DIRECTION>> policiesToUnset{
+      {kPeerAddr1.str(), {bgp_policy::DIRECTION::OUT}}};
+  ASSERT_EQ(
+      BgpPolicyChangeResult::POLICIES_APPLIED,
+      folly::coro::blockingWait(client_->co_unsetPeersPolicy(policiesToUnset)));
+
+  drainPolicyUpdates();
+  expectPolicies(kPeerAddr1, "test-ingress-policy", "test-egress-policy");
+  expectPolicies(kPeerAddr2, "test-ingress-policy", "test-egress-policy");
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    PolicyApplyModes,
+    BgpServiceDCQueuedPeerPolicyTestFixture,
+    ::testing::Bool(),
+    [](const auto& info) { return info.param ? "UpdateGroups" : "PerPeer"; });
 
 TEST_F(BgpServiceDCPeerPolicyTestFixture, PolicyAssignmentsOverThrift) {
   PolicyAssignments groupPolicies{

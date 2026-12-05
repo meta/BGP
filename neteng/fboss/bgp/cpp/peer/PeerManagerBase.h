@@ -621,6 +621,9 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   void clearGoldenPrefixesPolicy() noexcept;
   void clearIngressEgressRouteFiltersPolicy() noexcept;
 
+  // Reconcile all static peers from the latest config on the event base.
+  void reconcileStaticPeerPolicies() noexcept;
+
   void updateIngressEgressPolicyNames(
       std::unique_ptr<PeerToPolicyMap> peerToPolicyNames) noexcept;
 

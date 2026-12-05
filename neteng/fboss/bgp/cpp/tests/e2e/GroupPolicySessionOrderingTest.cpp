@@ -48,6 +48,7 @@ class GroupPolicySessionOrderingTest : public E2ESessionTestFixture {
  protected:
   void SetUp() override {
     THRIFT_FLAG_SET_MOCK(server_check_unimplemented_extra_interfaces, false);
+    enableDynamicPolicyEvaluation_ = true;
 
     auto tagStatement = createBgpPolicyStatement(
         kTagPolicyName,

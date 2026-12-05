@@ -2222,15 +2222,8 @@ folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeersPolicy(
         "setPeersPolicy validation passed for {} peers",
         peersPolicy->size());
 
-    auto newConfig = configManager_->updatePeerPolicies(*peersPolicy);
-
-    auto resolvedPeerPolicies = resolveEffectivePeerPolicies(
-        *newConfig,
-        [&peersPolicy](const folly::IPAddress& peerAddr, const BgpPeerConfig&) {
-          return peersPolicy->contains(peerAddr.str());
-        });
-
-    peerMgr_.updateIngressEgressPolicyNames(std::move(resolvedPeerPolicies));
+    configManager_->updatePeerPolicies(*peersPolicy);
+    peerMgr_.reconcileStaticPeerPolicies();
 
     BgpStats::incrSetPeersPolicySuccess();
     co_return BgpPolicyChangeResult::POLICIES_APPLIED;
@@ -2296,17 +2289,8 @@ folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeerGroupsPolicy(
         "setPeerGroupsPolicy validation passed for {} peer groups",
         peerGroupsPolicy->size());
 
-    auto newConfig = configManager_->updatePeerGroupPolicies(*peerGroupsPolicy);
-
-    auto resolvedPeerPolicies = resolveEffectivePeerPolicies(
-        *newConfig,
-        [&peerGroupsPolicy](
-            const folly::IPAddress&, const BgpPeerConfig& peerConfig) {
-          const auto& pgName = peerConfig.commonPeerGroupConfig.peerGroupName;
-          return pgName.has_value() && peerGroupsPolicy->contains(*pgName);
-        });
-
-    peerMgr_.updateIngressEgressPolicyNames(std::move(resolvedPeerPolicies));
+    configManager_->updatePeerGroupPolicies(*peerGroupsPolicy);
+    peerMgr_.reconcileStaticPeerPolicies();
 
     BgpStats::incrSetPeerGroupsPolicySuccess();
     co_return BgpPolicyChangeResult::POLICIES_APPLIED;
@@ -2359,16 +2343,8 @@ folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_unsetPeersPolicy(
         "unsetPeersPolicy: unsetting policy for {} peers",
         peersToUnset->size());
 
-    auto newConfig = configManager_->unsetPeerPolicies(*peersToUnset);
-
-    auto resolvedPeerPolicies = resolveEffectivePeerPolicies(
-        *newConfig,
-        [&peersToUnset](
-            const folly::IPAddress& peerAddr, const BgpPeerConfig&) {
-          return peersToUnset->count(peerAddr.str()) > 0;
-        });
-
-    peerMgr_.updateIngressEgressPolicyNames(std::move(resolvedPeerPolicies));
+    configManager_->unsetPeerPolicies(*peersToUnset);
+    peerMgr_.reconcileStaticPeerPolicies();
 
     BgpStats::incrUnsetPeersPolicySuccess();
     co_return BgpPolicyChangeResult::POLICIES_APPLIED;

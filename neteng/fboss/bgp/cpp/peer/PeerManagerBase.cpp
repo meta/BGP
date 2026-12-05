@@ -3388,6 +3388,10 @@ void PeerManagerBase::clearGoldenPrefixesPolicy() noexcept {
   });
 }
 
+void PeerManagerBase::reconcileStaticPeerPolicies() noexcept {
+  updateIngressEgressPolicyNames(nullptr);
+}
+
 void PeerManagerBase::updateIngressEgressPolicyNames(
     std::unique_ptr<PeerToPolicyMap> peerToPolicyNames) noexcept {
   if (enableUpdateGroup_) {
@@ -3400,7 +3404,7 @@ void PeerManagerBase::updateIngressEgressPolicyNames(
 
   evb_.runInEventBaseThread([peerToPolicyNames = std::move(peerToPolicyNames),
                              this]() mutable {
-    // Query current config version when executing (not when posting)
+    // Read the version before config so an intervening update is not skipped.
     auto currentVersion = configManager_->getConfigVersion();
 
     /*
@@ -3416,6 +3420,12 @@ void PeerManagerBase::updateIngressEgressPolicyNames(
       return;
     }
 
+    if (!peerToPolicyNames) {
+      peerToPolicyNames = resolveEffectivePeerPolicies(
+          *configManager_->getConfig(),
+          [](const folly::IPAddress&, const BgpPeerConfig&) { return true; });
+    }
+
     // Mark affected adjRibs and count changes
     size_t ingressAffectedCount = 0;
     size_t egressAffectedCount = 0;
@@ -3424,19 +3434,13 @@ void PeerManagerBase::updateIngressEgressPolicyNames(
       auto [ingressChanged, egressChanged] =
           updateIngressEgressPolicyNamesForAdjRib(adjRib, *peerToPolicyNames);
 
-      /*
-       * Set pending ingress and egress policy update flags if
-       * ingressChanged or egressChanged
-       */
-      adjRib->setPendingIngressPolicyUpdate(ingressChanged);
-      adjRib->setPendingEgressPolicyUpdate(egressChanged);
-
-      // Collect stats for number of adjRibs affected by the policy change
-      if (adjRib->isPendingIngressPolicyUpdate()) {
-        ingressAffectedCount++;
+      if (ingressChanged) {
+        adjRib->setPendingIngressPolicyUpdate(enableDynamicPolicyEvaluation_);
+        ingressAffectedCount += adjRib->isPendingIngressPolicyUpdate();
       }
-      if (adjRib->isEgressPolicyUpdateRequired()) {
-        egressAffectedCount++;
+      if (egressChanged) {
+        adjRib->setPendingEgressPolicyUpdate(adjRib->isStateEstablished());
+        egressAffectedCount += adjRib->isEgressPolicyUpdateRequired();
       }
     }
 
@@ -3472,7 +3476,7 @@ void PeerManagerBase::updateIngressEgressPolicyNames(
 folly::coro::Task<void>
 PeerManagerBase::updateIngressEgressPolicyNamesForUpdateGroups(
     std::unique_ptr<PeerToPolicyMap> peerToPolicyNames) {
-  // Query current config version when executing (not when posting)
+  // Read the version before config so an intervening update is not skipped.
   auto currentVersion = configManager_->getConfigVersion();
 
   /*
@@ -3488,6 +3492,12 @@ PeerManagerBase::updateIngressEgressPolicyNamesForUpdateGroups(
     co_return;
   }
 
+  if (!peerToPolicyNames) {
+    peerToPolicyNames = resolveEffectivePeerPolicies(
+        *configManager_->getConfig(),
+        [](const folly::IPAddress&, const BgpPeerConfig&) { return true; });
+  }
+
   /*
    * Apply both halves in one pass, before anything suspends, so no peer is
    * ever left carrying one updated name and one stale one. Same loop and same
@@ -3499,24 +3509,19 @@ PeerManagerBase::updateIngressEgressPolicyNamesForUpdateGroups(
     auto [ingressChanged, egressChanged] =
         updateIngressEgressPolicyNamesForAdjRib(adjRib, *peerToPolicyNames);
 
-    adjRib->setPendingIngressPolicyUpdate(ingressChanged);
-    adjRib->setPendingEgressPolicyUpdate(egressChanged);
-
-    if (adjRib->isPendingIngressPolicyUpdate()) {
-      ++ingressAffectedCount;
+    if (ingressChanged) {
+      adjRib->setPendingIngressPolicyUpdate(enableDynamicPolicyEvaluation_);
+      ingressAffectedCount += adjRib->isPendingIngressPolicyUpdate();
     }
-    if (adjRib->isEgressPolicyUpdateRequired()) {
-      ++egressAffectedCount;
+    if (egressChanged) {
+      adjRib->setPendingEgressPolicyUpdate(adjRib->isStateEstablished());
+      egressAffectedCount += adjRib->isEgressPolicyUpdateRequired();
     }
   }
   BgpStats::setIngressRoutingPolicyAffectedPeers(ingressAffectedCount);
   BgpStats::setEgressRoutingPolicyAffectedPeers(egressAffectedCount);
 
-  /*
-   * Stamp once both halves are applied and before anything suspends: an update
-   * arriving while the re-evaluations are in flight is gated as stale rather
-   * than interleaving with them.
-   */
+  // Record the applied version before route reevaluation can suspend.
   lastAppliedPolicyVersion_ = currentVersion;
 
   if (ingressAffectedCount == 0 && egressAffectedCount == 0) {

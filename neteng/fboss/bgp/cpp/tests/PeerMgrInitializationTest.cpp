@@ -69,6 +69,39 @@ class PeerManagerInitializationTestFixture : public PeerManagerTestFixture {
   }
 };
 
+TEST_F(
+    PeerManagerInitializationTestFixture,
+    LatePeerEorDoesNotRecordInitEvent) {
+  auto peerMgr = setupMockPeerManager(
+      /*includeStaticPeer=*/true, /*includeDynamicShivPeer=*/false);
+  auto& vrf = peerMgr->getDefaultVrf();
+  auto& pendingEors = vrf.getStaticPeerEoRReceived();
+  pendingEors.emplace(kPeerId3.peerAddr, std::make_pair(false, false));
+
+  vrf.onEorConvergenceTimeout();
+  ASSERT_TRUE(vrf.isEorTimerExpired());
+  ASSERT_EQ(1, ribInQ_.size());
+
+  vrf.processPeerEoR(kPeerId3);
+
+  EXPECT_TRUE(pendingEors.at(kPeerId3.peerAddr).first);
+  EXPECT_TRUE(vrf.isEorTimerExpired());
+  EXPECT_EQ(1, ribInQ_.size());
+
+  std::map<std::string, int64_t> counters;
+  facebook::fb303::ThreadCachedServiceData::getShared()->getCounters(counters);
+  EXPECT_TRUE(counters.contains(
+      fmt::format(
+          kInitEventCounterFormat,
+          apache::thrift::util::enumNameSafe(
+              BgpInitializationEvent::EOR_TIMER_EXPIRED))));
+  EXPECT_FALSE(counters.contains(
+      fmt::format(
+          kInitEventCounterFormat,
+          apache::thrift::util::enumNameSafe(
+              BgpInitializationEvent::ALL_EOR_RECEIVED))));
+}
+
 /*
  * This test:
  *  - sets a short eorTime (1s) to mimick EoR expiration case

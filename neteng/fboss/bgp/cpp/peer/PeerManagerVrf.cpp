@@ -1164,17 +1164,6 @@ void PeerManagerVrf::checkAndNotifyAllEoRReceived() noexcept {
   }
 
   allPeerEorsReceived_ = true;
-
-  /*
-   * Log BGP++ initialization event. Only the VRF that publishes stats logs it.
-   * TODO_CTR_VRF: Log the initialization event of every VRF.
-   */
-  if (publishStats_) {
-    BgpStats::logInitializationEvent(
-        "PeerManager",
-        neteng::fboss::bgp::thrift::BgpInitializationEvent::ALL_EOR_RECEIVED);
-  }
-
   maybeNotifyRibInitialPathComputation();
 }
 
@@ -1287,6 +1276,14 @@ void PeerManagerVrf::maybeNotifyRibInitialPathComputation() noexcept {
         allPeerEorsReceived_);
     return;
   }
+
+  // TODO: Log the initialization event of every VRF.
+  if (publishStats_) {
+    BgpStats::logInitializationEvent(
+        "PeerManager",
+        neteng::fboss::bgp::thrift::BgpInitializationEvent::ALL_EOR_RECEIVED);
+  }
+
   notifyRibInitialPathComputation(/*timerFired=*/false);
 }
 

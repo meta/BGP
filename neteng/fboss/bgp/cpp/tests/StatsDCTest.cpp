@@ -168,7 +168,7 @@ TEST(StatsDCTest, FsdbSyncerEventCounters) {
 
 TEST(StatsDCTest, FsdbPublishStateEnqueueLatencyCounter) {
   FsdbStatsDC::STATS_fsdbSyncerPublishStateEnqueueTimeMs.addValue(3);
-  facebook::fb303::ServiceData::get()->getQuantileStatMap()->flushAll();
+  facebook::fb303::ServiceData::getRef().getQuantileStatMap()->flushAll();
 
   auto* stats = fb303::ThreadCachedServiceData::get();
   EXPECT_EQ(

@@ -37,6 +37,11 @@ DEFINE_string(
 
 DEFINE_string(bgp_cpp_binary_path, "", "Path to BGP++ binary");
 
+DEFINE_bool(
+    bgp_cpp_plaintext_thrift,
+    false,
+    "Connect to bgpd over plaintext Thrift. Set it for the OSS DC daemon.");
+
 namespace {
 constexpr int PASS{0};
 constexpr int FAIL{1};
@@ -51,8 +56,10 @@ constexpr int FAIL{1};
 int main(int argc, char** argv) {
   folly::Init init(&argc, &argv);
 
+  const bool useTls = !FLAGS_bgp_cpp_plaintext_thrift;
+
   BgpdDevServerProc bgpdDevServerProc1(
-      FLAGS_bgp_cpp_stand_alone_config, "", FLAGS_bgp_cpp_binary_path);
+      FLAGS_bgp_cpp_stand_alone_config, "", FLAGS_bgp_cpp_binary_path, useTls);
   if (!bgpdDevServerProc1.run()) {
     return FAIL;
   }
@@ -61,7 +68,8 @@ int main(int argc, char** argv) {
   BgpdDevServerProc bgpdDevServerProc2(
       FLAGS_bgp_cpp_stand_alone_config,
       FLAGS_bgp_cpp_stand_alone_policy,
-      FLAGS_bgp_cpp_binary_path);
+      FLAGS_bgp_cpp_binary_path,
+      useTls);
   if (!bgpdDevServerProc2.run()) {
     return FAIL;
   }
@@ -70,7 +78,8 @@ int main(int argc, char** argv) {
   BgpdDevServerProc bgpdDevServerProc3(
       FLAGS_bgp_cpp_stand_alone_settings,
       FLAGS_bgp_cpp_stand_alone_policy,
-      FLAGS_bgp_cpp_binary_path);
+      FLAGS_bgp_cpp_binary_path,
+      useTls);
   if (!bgpdDevServerProc3.run()) {
     return FAIL;
   }

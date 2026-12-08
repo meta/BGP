@@ -23,6 +23,7 @@
 #include <fb303/BaseService.h>
 #include <fb303/ThreadCachedServiceData.h>
 
+#include <fboss/fsdb/client/instantiations/FsdbCowStateSubManager.h>
 #include <fboss/lib/AlertLogger.h>
 #include "magic_enum/magic_enum.hpp"
 #include "neteng/fboss/bgp/cpp/BgpServiceDC.h"
@@ -36,6 +37,7 @@
 #include "neteng/fboss/bgp/cpp/config/Config.h"
 #include "neteng/fboss/bgp/cpp/config/ConfigManager.h"
 #include "neteng/fboss/bgp/cpp/lib/coro/BackPressuredQueue.h"
+#include "neteng/fboss/bgp/cpp/nexthopTracker/NexthopCache.h"
 #include "neteng/fboss/bgp/cpp/peer/NeighborWatcher.h"
 #include "neteng/fboss/bgp/cpp/peer/PeerManagerBase.h"
 #include "neteng/fboss/bgp/cpp/peer/SessionManager.h"
@@ -237,10 +239,20 @@ int main(int argc, char** argv) {
       facebook::nettools::bgplib::kMaxIngressQueueSize};
   MonitoredMPMCQueue<RibOutMessage> ribOutQ;
 
-  auto neighborWatcher =
-      std::make_shared<NeighborWatcher>(*neighborEventQ, ribInQ);
+  std::shared_ptr<facebook::fboss::fsdb::FsdbCowStateSubManager>
+      sharedFsdbSubMgr;
+  if (FLAGS_enable_fsdb_patch_subscriber) {
+    sharedFsdbSubMgr =
+        std::make_shared<facebook::fboss::fsdb::FsdbCowStateSubManager>(
+            facebook::fboss::fsdb::SubscriptionOptions("bgpd"),
+            facebook::fboss::utils::ConnectionOptions("::1", FLAGS_fsdbPort));
+  }
+  auto neighborWatcher = std::make_shared<NeighborWatcher>(
+      *neighborEventQ,
+      ribInQ,
+      /*enableSwitchReachabilityWatcher=*/false,
+      std::move(sharedFsdbSubMgr));
   auto neighborWatcherThread = neighborWatcher->runInThread();
-  neighborWatcher->subscribe();
 
   // Start config without route watcher
   std::shared_ptr<Config> config = std::make_shared<Config>(FLAGS_config);
@@ -270,6 +282,14 @@ int main(int argc, char** argv) {
   XLOGF(INFO, "Setting Policy Cache size to {}", FLAGS_bgp_policy_cache_size);
   AdjRibPolicyCache::get()->setCacheSize(FLAGS_bgp_policy_cache_size);
 
+  std::shared_ptr<NexthopCache> nexthopCache;
+  if (config->getBgpGlobalConfig()->enableNextHopTracking) {
+    nexthopCache = std::make_shared<NexthopCache>();
+    neighborWatcher->learnConnectedNeighbors(nexthopCache, ribInQ);
+    neighborWatcher->startFibWatcher(nexthopCache, ribInQ, /*nexthops=*/{});
+  }
+  neighborWatcher->subscribe();
+
   /*
    * Start rib thread before peer thread
    * We restore RIB Policy from file in RIB ctor
@@ -282,9 +302,10 @@ int main(int argc, char** argv) {
       ribOutQ, /* write to ribOutQ */
       FLAGS_platform,
       nullptr, /* no FSDB syncer for OSS */
-      nullptr, /* no nexthopCache for OSS */
+      nexthopCache,
       FLAGS_agent_thrift_port,
-      FLAGS_agent_thrift_recv_timeout_ms);
+      FLAGS_agent_thrift_recv_timeout_ms,
+      neighborWatcher);
   watchdog.monitorModule(rib.getModuleName(), rib);
   auto ribThread = rib.runInThread();
 
@@ -299,7 +320,9 @@ int main(int argc, char** argv) {
       policyManager,
       ribInQ, /* write to ribInQ */
       ribOutQ, /* read from ribOutQ */
-      neighborEventQ);
+      neighborEventQ,
+      /*requireNexthopResolution=*/
+      config->getBgpGlobalConfig()->enableNextHopTracking);
   peerMgr.setSessionManager(sessionMgr);
   watchdog.monitorModule(peerMgr.getModuleName(), peerMgr);
 

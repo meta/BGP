@@ -20,6 +20,7 @@
 #include <thrift/lib/cpp/util/EnumUtils.h>
 
 #include <folly/io/async/AsyncSSLSocket.h>
+#include <folly/io/async/AsyncSocket.h>
 #include <folly/io/async/EventBaseThread.h>
 #include <folly/io/async/SSLContext.h>
 #include <folly/io/async/SSLOptions.h>
@@ -92,8 +93,9 @@ namespace facebook::bgp {
 BgpdDevServerProc::BgpdDevServerProc(
     const std::string& config,
     const std::string& policy,
-    const std::string& bgpdLoc)
-    : config_{config}, policy_{policy}, bgpdLoc_{bgpdLoc} {}
+    const std::string& bgpdLoc,
+    bool useTls)
+    : config_{config}, policy_{policy}, bgpdLoc_{bgpdLoc}, useTls_{useTls} {}
 
 bool BgpdDevServerProc::allStartupSignalsCaptured() const noexcept {
   return isStarted_ && bgpPortParsed_ && thriftPortParsed_;
@@ -107,7 +109,8 @@ bool BgpdDevServerProc::run() {
       "{} --config {} --policy {}"
       " --platform=dev --route_watcher=false "
       "--logging='.=DBG1;default:async=true' --thrift_port=0 "
-      "--stream_port=0 --max_rss_size_mb_dev_test {}",
+      "--stream_port=0 --max_rss_size_mb_dev_test={} "
+      "--undefok=route_watcher,max_rss_size_mb_dev_test",
       bgpdLoc_,
       config_,
       ((policy_ != "") ? policy_ : "non-existent"),
@@ -295,22 +298,26 @@ BgpdDevServerProc::getThriftClient(
     folly::EventBase* evb,
     const std::string& devicename) {
   folly::SocketAddress sockAddr(ipv6_str, thriftPort);
-  // secure client
-  auto [certPath, keyPath] =
-      facebook::security::CertPathPicker::getClientCredentialPaths(true);
-  if (certPath.empty() || keyPath.empty()) {
-    XLOGF(ERR, "empty cert or key => cert: {}, key: {}", certPath, keyPath);
-    return nullptr;
-  }
-  auto ctx = std::make_shared<folly::SSLContext>();
-  folly::ssl::SSLCommonOptions::setClientOptions(*ctx);
-  ctx->loadCertificate(certPath.c_str());
-  ctx->loadPrivateKey(keyPath.c_str());
-  // Thrift's Rocket transport requires an ALPN
-  ctx->setAdvertisedNextProtocols({"rs"});
+  folly::AsyncSocket::UniquePtr socket;
+  if (useTls_) {
+    // secure client
+    auto [certPath, keyPath] =
+        facebook::security::CertPathPicker::getClientCredentialPaths(true);
+    if (certPath.empty() || keyPath.empty()) {
+      XLOGF(ERR, "empty cert or key => cert: {}, key: {}", certPath, keyPath);
+      return nullptr;
+    }
+    auto ctx = std::make_shared<folly::SSLContext>();
+    folly::ssl::SSLCommonOptions::setClientOptions(*ctx);
+    ctx->loadCertificate(certPath.c_str());
+    ctx->loadPrivateKey(keyPath.c_str());
+    // Thrift's Rocket transport requires an ALPN
+    ctx->setAdvertisedNextProtocols({"rs"});
 
-  auto socket = folly::AsyncSSLSocket::UniquePtr(
-      new folly::AsyncSSLSocket(std::move(ctx), evb));
+    socket.reset(new folly::AsyncSSLSocket(std::move(ctx), evb));
+  } else {
+    socket.reset(new folly::AsyncSocket(evb));
+  }
 
   XLOGF(INFO, "Connecting to {}:{}  {}", ipv6_str, thriftPort, devicename);
   socket->connect(

@@ -36,10 +36,17 @@ namespace facebook::bgp {
  */
 class BgpdDevServerProc final {
  public:
+  /*
+   * useTls: true to connect to the bgpd Thrift server over TLS.
+   * The default is true.
+   * The OSS DC daemon (MainOSS.cpp) uses TLS only when its config enables TLS.
+   * The OSS DC daemon test sets useTls to false.
+   */
   explicit BgpdDevServerProc(
       const std::string& config,
       const std::string& policy,
-      const std::string& bgpdLoc);
+      const std::string& bgpdLoc,
+      bool useTls = true);
 
   ~BgpdDevServerProc() {
     if (!stopFlag_) {
@@ -94,6 +101,9 @@ class BgpdDevServerProc final {
 
   // Path to bgpd_cpp binary
   std::string bgpdLoc_;
+
+  // True: the Thrift client connects to bgpd over TLS.
+  bool useTls_{true};
 
   // stop flag to avoid data race
   std::atomic<bool> stopFlag_{false};

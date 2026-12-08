@@ -28,6 +28,7 @@
 #include <folly/IPAddress.h>
 #include <folly/container/F14Map.h>
 #include <folly/container/F14Set.h>
+#include <folly/coro/Mutex.h>
 #include <folly/coro/Task.h>
 #include "configerator/structs/neteng/bgp_policy/thrift/gen-cpp2/rib_policy_types.h"
 #include "neteng/fboss/bgp/cpp/config/Config.h"
@@ -129,6 +130,15 @@ class BgpServiceBase
    * Expose BGP++ node drain state from run time
    */
   void getDrainState(neteng::fboss::bgp::thrift::TBgpDrainState& ret) override;
+
+  /*
+   * Publish drain metadata after the caller has verified policy application.
+   * Omitted fields retain their current values; this does not apply policies.
+   */
+  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
+  co_setDrainState(
+      std::unique_ptr<neteng::fboss::bgp::thrift::TBgpDrainState> drainState)
+      override;
 
   /*
    * [Initialization]
@@ -783,6 +793,8 @@ class BgpServiceBase
   }
 
  protected:
+  virtual void publishDrainConfig(const Config& /* config */) {}
+
   /**
    * Hook for subclasses to augment per-platform fields of TEntryStats.
    * Invoked from co_getEntryStats() AFTER the exitInitiated_ and
@@ -836,6 +848,8 @@ class BgpServiceBase
       Read read);
 
   /* ====== End of VRF aware ====== */
+
+  folly::coro::Mutex drainConfigMutex_;
 
  protected:
   std::atomic<bool> exitInitiated_{false};

@@ -152,6 +152,88 @@ TEST_F(
   }
 }
 
+TEST_F(ConfigTestFixture, DrainStateUpdatePreservesOtherFieldsAndConfigType) {
+  const std::vector<std::shared_ptr<const Config>> configs{
+      std::make_shared<const Config>(defaultConfig_),
+      std::make_shared<const ConfigDC>(defaultConfig_, std::nullopt, true),
+      std::make_shared<const ConfigBB>(defaultConfig_, std::nullopt, true)};
+  for (const auto& original : configs) {
+    ConfigManager manager(original);
+    auto updated = manager.updateDrainState(
+        bgp_policy::DrainState::SOFT_DRAINED,
+        std::vector<std::string>{"ethernet1/1"});
+    auto expected = original->getConfig();
+    expected.drain_state() = bgp_policy::DrainState::SOFT_DRAINED;
+    expected.drained_interfaces() = {"ethernet1/1"};
+    EXPECT_EQ(updated->getConfig(), expected);
+    EXPECT_EQ(original->getConfig(), defaultConfig_);
+    EXPECT_EQ(updated->splitConfigPolicy(), original->splitConfigPolicy());
+    const auto& updatedRef = *updated;
+    const auto& originalRef = *original;
+    EXPECT_EQ(typeid(updatedRef), typeid(originalRef));
+    EXPECT_EQ(manager.getConfigVersion(), 1);
+  }
+}
+
+TEST_F(ConfigTestFixture, DrainStatePartialUpdatesAndRetries) {
+  ConfigManager manager(std::make_shared<const Config>(defaultConfig_));
+  manager.updateDrainState(bgp_policy::DrainState::DRAINED, std::nullopt);
+  auto drained = manager.updateDrainState(
+      std::nullopt, std::vector<std::string>{"ethernet1/1"});
+  EXPECT_EQ(
+      *drained->getConfig().drain_state(), bgp_policy::DrainState::DRAINED);
+  EXPECT_EQ(
+      *drained->getConfig().drained_interfaces(),
+      std::vector<std::string>{"ethernet1/1"});
+  EXPECT_EQ(
+      manager.updateDrainState(
+          bgp_policy::DrainState::DRAINED,
+          std::vector<std::string>{"ethernet1/1"}),
+      drained);
+  EXPECT_EQ(manager.getConfigVersion(), 2);
+  auto live = manager.updateDrainState(
+      bgp_policy::DrainState::UNDRAINED, std::vector<std::string>{});
+  EXPECT_EQ(
+      *live->getConfig().drain_state(), bgp_policy::DrainState::UNDRAINED);
+  EXPECT_TRUE(live->getConfig().drained_interfaces()->empty());
+  EXPECT_EQ(manager.getConfigVersion(), 3);
+}
+
+TEST_F(
+    ConfigManagerFileTestFixture,
+    DrainStatePersistsAndReloadsInBothPolicyModes) {
+  for (bool split : {false, true}) {
+    writeInitialConfigToFile();
+    auto original =
+        std::make_shared<const Config>(defaultConfig_, std::nullopt, split);
+    ConfigManager manager(original, configFilePath_.string());
+    auto updated = manager.updateDrainState(
+        bgp_policy::DrainState::DRAINED,
+        std::vector<std::string>{"ethernet1/1"});
+    auto expected = updated->getConfig();
+    if (split) {
+      Config::resetPolicyConfig(expected);
+    }
+    std::string contents;
+    ASSERT_TRUE(folly::readFile(configFilePath_.string().c_str(), contents));
+    EXPECT_EQ(
+        apache::thrift::SimpleJSONSerializer::deserialize<thrift::BgpConfig>(
+            contents),
+        expected);
+    Config restarted(configFilePath_.string());
+    EXPECT_EQ(
+        *restarted.getConfig().drain_state(), bgp_policy::DrainState::DRAINED);
+    EXPECT_EQ(
+        *restarted.getConfig().drained_interfaces(),
+        std::vector<std::string>{"ethernet1/1"});
+    ASSERT_TRUE(folly::readFile(backupFilePath_.string().c_str(), contents));
+    EXPECT_EQ(
+        apache::thrift::SimpleJSONSerializer::deserialize<thrift::BgpConfig>(
+            contents),
+        defaultConfig_);
+  }
+}
+
 TEST_F(ConfigTestFixture, ConfigManagerUpdatePeerPoliciesBasic) {
   // Create initial config using defaultConfig_ from ConfigTestFixture
   auto initialConfig = std::make_shared<const Config>(defaultConfig_);

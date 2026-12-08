@@ -177,6 +177,8 @@ class BgpServiceDC : public BgpServiceBase {
           prefixes) override;
 
  private:
+  void publishDrainConfig(const Config& config) override;
+
   RibDC& ribDC_;
   std::shared_ptr<NeighborWatcher> neighborWatcher_;
 

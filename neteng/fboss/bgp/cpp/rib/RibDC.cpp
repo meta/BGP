@@ -812,6 +812,12 @@ void RibDC::processNexthopResolutionUpdate(
   maybeRunPendingInitialPathComputation();
 }
 
+void RibDC::publishDrainConfig(const thrift::BgpConfig& config) {
+  if (fsdbSyncer_) {
+    fsdbSyncer_->setConfig(config);
+  }
+}
+
 bool RibDC::enqueuePartialDrainState() {
   if (!fsdbSyncer_) {
     return false;

@@ -60,6 +60,10 @@ BgpServiceDC::BgpServiceDC(
       neighborWatcher_(std::move(neighborWatcher)),
       dcRib_(rib) {}
 
+void BgpServiceDC::publishDrainConfig(const Config& config) {
+  dcRib_.publishDrainConfig(config.getConfig());
+}
+
 folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibEntriesCanonical(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);

@@ -28,20 +28,28 @@
 #include <folly/coro/Collect.h>
 #include <folly/coro/GtestHelpers.h>
 #include <folly/executors/CPUThreadPoolExecutor.h>
+#include <folly/io/async/ScopedEventBaseThread.h>
 #include <folly/logging/LogMessage.h>
 #include <folly/logging/LoggerDB.h>
 #include <folly/logging/test/TestLogHandler.h>
+#include <folly/synchronization/Baton.h>
 #include <folly/test/JsonTestUtil.h>
 #include <folly/testing/TestUtil.h>
+#include <gflags/gflags.h>
 #include <thrift/lib/cpp2/protocol/Serializer.h>
+#include <thrift/lib/cpp2/server/ThriftServer.h>
 #include <thrift/lib/cpp2/util/ScopedServerInterfaceThread.h>
 
+#include "fboss/fsdb/tests/utils/FsdbTestServer.h"
+#include "fboss/fsdb/tests/utils/FsdbTestSubscriber.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceDC.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceUtil.h"
 #include "neteng/fboss/bgp/cpp/config/ConfigManager.h"
+#include "neteng/fboss/bgp/cpp/fsdb/FsdbSyncer.h"
 #include "neteng/fboss/bgp/cpp/stats/StatsDC.h"
 #include "neteng/fboss/bgp/cpp/tests/MockPeerManager.h"
 #include "neteng/fboss/bgp/cpp/tests/MockSessionManager.h"
+#include "neteng/fboss/bgp/cpp/tests/RetryUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/RibPolicyUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/RibUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/Utils.h"
@@ -57,6 +65,15 @@ static const std::string kExitNullPtrLogPrefix = "ExitOrNullPtr";
 class BgpServiceTestFixture : public ::testing::Test {
  public:
   void SetUp() override {
+    setUpService(nullptr);
+  }
+
+  void TearDown() override {
+    service_.reset();
+  }
+
+ protected:
+  void setUpService(FsdbSyncer* fsdbSyncer) {
     /*
      * rib and peerManager are not tested in the tests
      * so it is fine to keep invalid references in services_ for now
@@ -73,7 +90,7 @@ class BgpServiceTestFixture : public ::testing::Test {
 
     // config
     config_ = createConfig();
-    auto configManager = std::make_shared<ConfigManager>(config_);
+    configManager_ = std::make_shared<ConfigManager>(config_);
 
     // rib
     rib_ = std::make_unique<MockRib>(
@@ -83,11 +100,11 @@ class BgpServiceTestFixture : public ::testing::Test {
         ribInQ_,
         ribOutQ_,
         "dev" /* platform */,
-        nullptr /* fsdbSyncer*/);
+        fsdbSyncer);
 
     // peerManager
     peerManager_ = std::make_unique<MockPeerManager>(
-        configManager, ribInQ_, ribOutQ_, neighborEventQ_);
+        configManager_, ribInQ_, ribOutQ_, neighborEventQ_);
 
     sessionMgr_ = std::make_shared<MockSessionManager>(globalConfig_, false);
 
@@ -99,22 +116,18 @@ class BgpServiceTestFixture : public ::testing::Test {
     // bgpService
     service_ = std::make_unique<BgpServiceDC>(
         *peerManager_,
-        configManager,
+        configManager_,
         *rib_,
         nullptr /* neighbor watcher */,
         *watchdog_,
         false /* thrift protection */);
   }
 
-  void TearDown() override {
-    service_.reset();
-  }
-
- protected:
   std::unique_ptr<MockRib> rib_;
   std::unique_ptr<MockPeerManager> peerManager_;
   std::unique_ptr<BgpServiceDC> service_;
   std::shared_ptr<Config> config_;
+  std::shared_ptr<ConfigManager> configManager_;
   std::unique_ptr<Watchdog> watchdog_;
   std::shared_ptr<MockSessionManager> sessionMgr_;
   /* Owns this fixture's rib policy files; removed when the fixture dies. */
@@ -390,6 +403,240 @@ TEST_F(
   service_->getDrainState(state);
   EXPECT_EQ(*state.drain_state(), bgp_policy::DrainState::UNDRAINED);
   EXPECT_EQ(state.drained_interfaces()->size(), 1);
+}
+
+TEST_F(BgpServiceTestFixture, SetDrainStateThriftRoundTrip) {
+  std::shared_ptr<BgpServiceDC> handler(std::move(service_));
+  auto client =
+      apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+          handler);
+  for (auto nodeState :
+       {bgp_policy::DrainState::DRAINED,
+        bgp_policy::DrainState::SOFT_DRAINED,
+        bgp_policy::DrainState::WARM_DRAINED,
+        bgp_policy::DrainState::UNDRAINED}) {
+    TBgpDrainState request;
+    request.drain_state() = nodeState;
+    EXPECT_EQ(
+        client->sync_setDrainState(request),
+        BgpConfigChangeResult::CONFIG_APPLIED);
+    TBgpDrainState result;
+    client->sync_getDrainState(result);
+    EXPECT_EQ(*result.drain_state(), nodeState);
+    EXPECT_TRUE(result.drained_interfaces()->empty());
+    EXPECT_EQ(handler->numRequestsInExecution(), 0);
+  }
+}
+
+TEST_F(BgpServiceTestFixture, SetDrainStateSerializesConfigPublish) {
+  class PausingBgpService : public BgpServiceDC {
+   public:
+    using BgpServiceDC::BgpServiceDC;
+
+    folly::Baton<> firstPublishStarted;
+    folly::Baton<> releaseFirstPublish;
+    folly::Baton<> secondPublishStarted;
+
+   private:
+    void publishDrainConfig(const Config& config) override {
+      if (*config.getConfig().drained_interfaces() == firstInterfaces_) {
+        firstPublishStarted.post();
+        releaseFirstPublish.wait();
+      } else {
+        secondPublishStarted.post();
+      }
+    }
+
+    const std::vector<std::string> firstInterfaces_{"ethernet1/1"};
+  };
+
+  auto handler = std::make_shared<PausingBgpService>(
+      *peerManager_, configManager_, *rib_, nullptr, *watchdog_, false);
+  apache::thrift::ScopedServerInterfaceThread server(
+      handler, [](apache::thrift::ThriftServer& server) {
+        server.setNumCPUWorkerThreads(2);
+      });
+  auto client = server.newClient<apache::thrift::Client<TBgpService>>();
+  auto secondClient = server.newClient<apache::thrift::Client<TBgpService>>();
+  SCOPE_EXIT {
+    if (!handler->releaseFirstPublish.ready()) {
+      handler->releaseFirstPublish.post();
+    }
+  };
+
+  TBgpDrainState request;
+  request.drained_interfaces() = {"ethernet1/1"};
+  auto first = client->semifuture_setDrainState(request);
+  ASSERT_TRUE(
+      handler->firstPublishStarted.try_wait_for(std::chrono::seconds(10)));
+
+  request.drained_interfaces() = {"ethernet1/2"};
+  auto second = secondClient->semifuture_setDrainState(request);
+  WITH_RETRIES({
+    ASSERT_EVENTUALLY_TRUE(
+        handler->numRequestsInExecution() == 2 ||
+        handler->secondPublishStarted.ready());
+  })
+  EXPECT_FALSE(handler->secondPublishStarted.try_wait_for(
+      std::chrono::milliseconds(100)));
+  EXPECT_EQ(configManager_->getConfigVersion(), 1);
+
+  handler->releaseFirstPublish.post();
+  EXPECT_EQ(std::move(first).get(), BgpConfigChangeResult::CONFIG_APPLIED);
+  EXPECT_EQ(std::move(second).get(), BgpConfigChangeResult::CONFIG_APPLIED);
+  EXPECT_EQ(configManager_->getConfigVersion(), 2);
+}
+
+class BgpServiceFsdbTestFixture : public BgpServiceTestFixture {
+ public:
+  void SetUp() override {
+    FLAGS_fsdbPort = fsdbServer_.getFsdbPort();
+    FLAGS_publish_state_to_fsdb = true;
+    FLAGS_publish_stats_to_fsdb = false;
+    setUpService(&fsdbSyncer_);
+    fsdbSyncer_.setConfig(config_->getConfig());
+    fsdbSyncer_.start();
+  }
+
+  void TearDown() override {
+    BgpServiceTestFixture::TearDown();
+    rib_.reset();
+    fsdbSyncer_.stop();
+  }
+
+ protected:
+  fboss::fsdb::test::FsdbTestSubscriber subscriber_{"test-subscriber"};
+
+ private:
+  gflags::FlagSaver flagSaver_;
+  fboss::fsdb::test::FsdbTestServer fsdbServer_;
+  folly::ScopedEventBaseThread fsdbThread_;
+  FsdbSyncer fsdbSyncer_{*fsdbThread_.getEventBase(), false};
+};
+
+TEST_F(BgpServiceFsdbTestFixture, SetDrainStatePublishesConfigToFsdb) {
+  auto subscribedConfig =
+      subscriber_.subscribe(subscriber_.getRootStatePath().bgp().config());
+  std::shared_ptr<BgpServiceDC> handler(std::move(service_));
+  auto client =
+      apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+          handler);
+  const auto initialConfig = config_->getConfig();
+  auto expectPublished = [&](const thrift::BgpConfig& expected) {
+    WITH_RETRIES({
+      const auto config = subscribedConfig.rlock();
+      ASSERT_EVENTUALLY_TRUE(config->has_value());
+      ASSERT_EVENTUALLY_EQ(**config, expected);
+    })
+  };
+  expectPublished(initialConfig);
+
+  TBgpDrainState request;
+  request.drain_state() = bgp_policy::DrainState::DRAINED;
+  request.drained_interfaces() = {"ethernet1/1"};
+  ASSERT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::CONFIG_APPLIED);
+  auto drainedConfig = initialConfig;
+  drainedConfig.drain_state() = bgp_policy::DrainState::DRAINED;
+  drainedConfig.drained_interfaces() = {"ethernet1/1"};
+  expectPublished(drainedConfig);
+
+  request.drain_state() = bgp_policy::DrainState::UNDRAINED;
+  request.drained_interfaces() = std::vector<std::string>{};
+  ASSERT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::CONFIG_APPLIED);
+  expectPublished(initialConfig);
+}
+
+TEST_F(
+    BgpServiceWithInterfaceDrainedConfigTestFixture,
+    SetDrainStatePartialUpdates) {
+  std::shared_ptr<BgpServiceDC> handler(std::move(service_));
+  auto client =
+      apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+          handler);
+  TBgpDrainState request;
+  request.drain_state() = bgp_policy::DrainState::DRAINED;
+  EXPECT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::CONFIG_APPLIED);
+  TBgpDrainState result;
+  client->sync_getDrainState(result);
+  EXPECT_EQ(*result.drain_state(), bgp_policy::DrainState::DRAINED);
+  EXPECT_THAT(*result.drained_interfaces(), ElementsAre("ethernet1/1"));
+
+  request = TBgpDrainState{};
+  request.drained_interfaces() = std::vector<std::string>{};
+  EXPECT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::CONFIG_APPLIED);
+  client->sync_getDrainState(result);
+  EXPECT_EQ(*result.drain_state(), bgp_policy::DrainState::DRAINED);
+  EXPECT_TRUE(result.drained_interfaces()->empty());
+}
+
+TEST_F(
+    BgpServiceTestFixture,
+    SetDrainStateInvalidRequestsLeaveConfigUnchanged) {
+  std::shared_ptr<BgpServiceDC> handler(std::move(service_));
+  auto client =
+      apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+          handler);
+  const auto before = configManager_->getConfig();
+  for (auto interfaces :
+       {std::vector<std::string>{""},
+        std::vector<std::string>{"ethernet1/1", "ethernet1/1"}}) {
+    TBgpDrainState request;
+    request.drain_state() = bgp_policy::DrainState::DRAINED;
+    request.drained_interfaces() = interfaces;
+    EXPECT_EQ(
+        client->sync_setDrainState(request),
+        BgpConfigChangeResult::INPUT_ERROR);
+  }
+  TBgpDrainState invalid;
+  invalid.drain_state() = static_cast<bgp_policy::DrainState>(-1);
+  invalid.drained_interfaces() = {"ethernet1/1"};
+  EXPECT_EQ(
+      client->sync_setDrainState(invalid), BgpConfigChangeResult::INPUT_ERROR);
+  EXPECT_EQ(
+      client->sync_setDrainState(TBgpDrainState{}),
+      BgpConfigChangeResult::INPUT_ERROR);
+  EXPECT_EQ(before, configManager_->getConfig());
+  EXPECT_EQ(configManager_->getConfigVersion(), 0);
+  EXPECT_EQ(handler->numRequestsInExecution(), 0);
+}
+
+TEST_F(BgpServiceTestFixture, SetDrainStateWriteFailureThenRetry) {
+  const auto path = (ribPolicyDir_.path() / "missing" / "config.json").string();
+  configManager_ = std::make_shared<ConfigManager>(config_, path);
+  service_ = std::make_unique<BgpServiceDC>(
+      *peerManager_, configManager_, *rib_, nullptr, *watchdog_, false);
+  std::shared_ptr<BgpServiceDC> handler(std::move(service_));
+  auto client =
+      apache::thrift::makeTestClient<apache::thrift::Client<TBgpService>>(
+          handler);
+  TBgpDrainState request;
+  request.drain_state() = bgp_policy::DrainState::DRAINED;
+  request.drained_interfaces() = {"ethernet1/1"};
+  EXPECT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::INTERNAL_ERROR);
+  EXPECT_EQ(configManager_->getConfig(), config_);
+  EXPECT_EQ(configManager_->getConfigVersion(), 0);
+  EXPECT_EQ(handler->numRequestsInExecution(), 0);
+
+  boost::filesystem::create_directory(
+      (ribPolicyDir_.path() / "missing").string());
+  EXPECT_EQ(
+      client->sync_setDrainState(request),
+      BgpConfigChangeResult::CONFIG_APPLIED);
+  TBgpDrainState result;
+  client->sync_getDrainState(result);
+  EXPECT_EQ(result, request);
+  EXPECT_EQ(configManager_->getConfigVersion(), 1);
+  EXPECT_EQ(handler->numRequestsInExecution(), 0);
 }
 
 // test validateConfig

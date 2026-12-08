@@ -68,6 +68,14 @@ class ConfigManager {
   // Thread-safe config update with file backup and write
   void updateConfig(std::shared_ptr<const Config> newConfig);
 
+  /*
+   * Omitted fields are preserved. Unchanged metadata is a no-op.
+   * ConfigManager's normal persistence and publication behavior applies.
+   */
+  std::shared_ptr<const Config> updateDrainState(
+      std::optional<bgp_policy::DrainState> drainState,
+      const std::optional<std::vector<std::string>>& drainedInterfaces);
+
   // Specialized update for peer policies
   std::shared_ptr<const Config> updatePeerPolicies(
       const std::map<std::string, std::map<bgp_policy::DIRECTION, std::string>>&

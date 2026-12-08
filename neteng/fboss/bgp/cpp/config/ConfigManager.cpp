@@ -116,6 +116,35 @@ std::shared_ptr<const Config> ConfigManager::unsetPeerPolicies(
   return newConfig;
 }
 
+/*
+ * Preserve other config fields and the platform-specific config type.
+ * Omitted drain fields retain their values; an empty interface list clears
+ * interface drain metadata. With a configured file, updateConfig persists
+ * before publishing. Write failures leave the config and version unchanged. An
+ * unchanged request does not rewrite the file or advance the version.
+ */
+std::shared_ptr<const Config> ConfigManager::updateDrainState(
+    std::optional<bgp_policy::DrainState> drainState,
+    const std::optional<std::vector<std::string>>& drainedInterfaces) {
+  auto current = getConfig();
+  const auto& config = current->getConfig();
+  if ((!drainState || *drainState == *config.drain_state()) &&
+      (!drainedInterfaces ||
+       *drainedInterfaces == *config.drained_interfaces())) {
+    return current;
+  }
+  auto thriftConfig = config;
+  if (drainState) {
+    thriftConfig.drain_state() = *drainState;
+  }
+  if (drainedInterfaces) {
+    thriftConfig.drained_interfaces() = *drainedInterfaces;
+  }
+  auto newConfig = current->createConfig(std::move(thriftConfig));
+  updateConfig(newConfig);
+  return newConfig;
+}
+
 bool ConfigManager::updatePolicyName(
     apache::thrift::optional_field_ref<std::string&> currentPolicy,
     const std::string& newPolicy) {

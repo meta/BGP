@@ -2488,6 +2488,64 @@ void BgpServiceBase::getDrainState(TBgpDrainState& ret) {
   decrRequestsInExecution();
 }
 
+/*
+ * Record drain metadata after the caller has applied and verified its policies.
+ * This RPC does not change policy assignments or wait for route convergence.
+ * Validate the request before updating config; validation and persistence
+ * failures leave the previously reported drain state intact.
+ */
+folly::coro::Task<BgpConfigChangeResult> BgpServiceBase::co_setDrainState(
+    std::unique_ptr<TBgpDrainState> drainState) {
+  auto log = LOG_THRIFT_CALL(INFO);
+  if (exitInitiated_ || !drainState) {
+    XLOGF(
+        ERR,
+        "[{}]: setDrainState rejected: exiting or null request",
+        kExitNullPtrLogPrefix);
+    co_return BgpConfigChangeResult::INPUT_ERROR;
+  }
+  auto nodeState = drainState->drain_state().to_optional();
+  auto interfaces = drainState->drained_interfaces().to_optional();
+  if ((!nodeState && !interfaces) ||
+      (nodeState && !magic_enum::enum_contains(*nodeState))) {
+    XLOG(ERR, "setDrainState rejected: missing fields or invalid drain state");
+    co_return BgpConfigChangeResult::INPUT_ERROR;
+  }
+  if (interfaces) {
+    folly::F14FastSet<std::string> names;
+    for (const auto& name : *interfaces) {
+      if (name.empty() || !names.insert(name).second) {
+        XLOG(ERR, "setDrainState rejected: empty or duplicate interface name");
+        co_return BgpConfigChangeResult::INPUT_ERROR;
+      }
+    }
+  }
+
+  if (!continueExecution(true)) {
+    XLOG(ERR, "setDrainState rejected by thrift request dampening");
+    co_return BgpConfigChangeResult::INTERNAL_ERROR;
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+
+  try {
+    // Keep config commits and FSDB enqueues in the same order.
+    auto lock = co_await drainConfigMutex_.co_scoped_lock();
+    auto config = configManager_->updateDrainState(nodeState, interfaces);
+    publishDrainConfig(*config);
+    XLOGF(
+        INFO,
+        "setDrainState: node state {}, drained interfaces {}",
+        magic_enum::enum_name(*config->getConfig().drain_state()),
+        *config->getConfig().drained_interfaces());
+    co_return BgpConfigChangeResult::CONFIG_APPLIED;
+  } catch (const std::exception& error) {
+    XLOGF(ERR, "setDrainState failed: {}", folly::exceptionStr(error));
+    co_return BgpConfigChangeResult::INTERNAL_ERROR;
+  }
+}
+
 folly::coro::Task<std::unique_ptr<TEntryStats>>
 BgpServiceBase::co_getEntryStats() {
   auto log = LOG_THRIFT_CALL(DBG2);

@@ -151,6 +151,8 @@ class RibDC : public RibBase {
       std::unique_ptr<RibPolicy> cachedPolicy,
       const std::optional<rib_policy::CpsPolicyArtifact>& artifact);
 
+  void publishDrainConfig(const thrift::BgpConfig& config);
+
   /**
    * [Partial Drain] DC-only device-level accessors.
    * Surfaced via TBgpService thrift; BgpService dispatches through

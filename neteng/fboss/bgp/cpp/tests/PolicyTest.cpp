@@ -7404,7 +7404,7 @@ TEST_F(PolicyTest, LbwRejection_DisableAction_NoRejection) {
 TEST_F(PolicyTest, LbwRejection_CounterIncrements) {
   PeerStats::initCounters();
   auto counters = facebook::fb303::ThreadCachedServiceData::getShared();
-  facebook::fb303::ThreadCachedServiceData::get()->publishStats();
+  facebook::fb303::ThreadCachedServiceData::getRef().publishStats();
   auto before =
       counters->getCounter(PeerStats::kEmptyGarWeightsRejects + ".count");
 
@@ -7414,7 +7414,7 @@ TEST_F(PolicyTest, LbwRejection_CounterIncrements) {
       bgp_policy::LbwExtCommunityActionType::ACCEPT,
       encoding);
 
-  facebook::fb303::ThreadCachedServiceData::get()->publishStats();
+  facebook::fb303::ThreadCachedServiceData::getRef().publishStats();
   auto after =
       counters->getCounter(PeerStats::kEmptyGarWeightsRejects + ".count");
   EXPECT_EQ(after, before + 1);
@@ -7424,7 +7424,7 @@ TEST_F(PolicyTest, LbwRejection_CounterIncrements) {
 TEST_F(PolicyTest, LbwRejection_CounterNoIncrementOnAccept) {
   PeerStats::initCounters();
   auto counters = facebook::fb303::ThreadCachedServiceData::getShared();
-  facebook::fb303::ThreadCachedServiceData::get()->publishStats();
+  facebook::fb303::ThreadCachedServiceData::getRef().publishStats();
   auto before =
       counters->getCounter(PeerStats::kEmptyGarWeightsRejects + ".count");
 
@@ -7432,7 +7432,7 @@ TEST_F(PolicyTest, LbwRejection_CounterNoIncrementOnAccept) {
       createLbwActionData(std::nullopt, 65530),
       bgp_policy::LbwExtCommunityActionType::DISABLE);
 
-  facebook::fb303::ThreadCachedServiceData::get()->publishStats();
+  facebook::fb303::ThreadCachedServiceData::getRef().publishStats();
   auto after =
       counters->getCounter(PeerStats::kEmptyGarWeightsRejects + ".count");
   EXPECT_EQ(after, before);

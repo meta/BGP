@@ -151,18 +151,14 @@ DEFINE_timeseries(psPolicyUpdate, kPsPolicyUpdate, fb303::COUNT);
 DEFINE_timeseries(raPolicyRcvd, kRaPolicyRcvd, fb303::COUNT);
 DEFINE_timeseries(raPolicyUpdate, kRaPolicyUpdate, fb303::COUNT);
 
-// time for rib to overwrite route attributes per route
+/*
+ * time for rib to overwrite route attributes per route, in fractional ms;
+ * the sum export is the total route attribute policy time per window
+ */
 DEFINE_quantile_stat(
     ribRouteAttributeOverwriteTimeMs,
     kRibRouteAttributeOverwriteTimeMs,
-    fb303::ExportTypeConsts::kAvg,
-    fb303::QuantileConsts::kP50_P95_P99,
-    fb303::SlidingWindowPeriodConsts::kOneMinTenMin);
-// time for rib to overwrite route attributes in a full sync
-DEFINE_quantile_stat(
-    ribFullSyncRouteAttributeOverwriteTimeMs,
-    ribFullSyncRouteAttributeOverwriteTimeMs,
-    fb303::ExportTypeConsts::kAvg,
+    fb303::ExportTypeConsts::kSumAvg,
     fb303::QuantileConsts::kP50_P95_P99,
     fb303::SlidingWindowPeriodConsts::kOneMinTenMin);
 

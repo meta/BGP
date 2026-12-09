@@ -1450,76 +1450,42 @@ bool RibDC::replacePathSelectionPolicy(
 }
 
 /*
- * Apply RouteAttributePolicy to overwrite route attributes of computed RIB
- * entries.
+ * Apply RouteAttributePolicy to the route attributes of `entry`:
+ *  - If no rib policy statement matched it (including ribPolicy not available
+ *    or matching statement is expired), we reset the rib policy ucmp weight
+ *    (if available);
+ *  - Otherwise, we let rib policy overwrite the route attributes
  */
-void RibDC::overwriteRouteAttributes(
-    RibVrf& vrf,
-    const folly::F14FastSet<folly::CIDRNetwork>& prefixes) {
-  auto& ribEntries = vrf.ribEntries();
-  auto overwriteStartTime = std::chrono::steady_clock::now();
+void RibDC::applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) {
+  // Route attribute policy applies to the default VRF only.
+  if (!isVrfCTECapable(vrf.vrfId())) {
+    return;
+  }
+  const auto startTime = std::chrono::steady_clock::now();
 
-  // trigger rib policy calculation
   RouteAttributePolicy::RibChange ribChange;
-
-  /*
-   * Apply rib policy lbw to rib entries:
-   *  - If no rib policy statement matched a ribEntry (including ribPolicy not
-   *    available or matching statement is expired), we reset the rib policy
-   *    ucmp weight (if available);
-   *  - Otherwise, we let rib policy overwrite the route attributes
-   */
-  for (const auto& prefix : prefixes) {
-    auto ribIt = ribEntries.find(prefix);
-    XCHECK(ribIt != ribEntries.end());
-    auto& ribEntry = ribIt->second;
-    auto startTime = std::chrono::steady_clock::now();
-
-    bool matched = false;
-    if (routeAttributePolicy_) {
-      matched =
-          routeAttributePolicy_->overwriteRouteAttributes(ribEntry, ribChange);
+  bool matched = false;
+  if (routeAttributePolicy_) {
+    matched = routeAttributePolicy_->overwriteRouteAttributes(entry, ribChange);
+  }
+  if (!matched) {
+    // if rib has non-empty lbw, reset it to 0 and add rib to update list
+    if (entry.getRibPolicyUcmpWeight().has_value()) {
+      entry.setRibPolicyUcmpWeight(0);
+      ribChange.updatedRoutes.emplace(entry.getPrefix());
     }
-    if (!matched) {
-      // if rib has non-empty lbw, reset it to 0 and add rib to update list
-      if (ribEntry.getRibPolicyUcmpWeight().has_value()) {
-        ribEntry.setRibPolicyUcmpWeight(0);
-        ribChange.updatedRoutes.emplace(prefix);
-      }
-    }
-
-    RibStatsDC::STATS_ribRouteAttributeOverwriteTimeMs.addValue(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - startTime)
-            .count());
   }
 
   // update fib batch list
-  for (const auto& prefix : ribChange.updatedRoutes) {
-    auto ribIt = ribEntries.find(prefix);
-    XCHECK(ribIt != ribEntries.end());
-    auto& ribEntry = ribIt->second;
-    vrf.addToFibBatch(ribEntry);
+  if (ribChange.updatedRoutes.contains(entry.getPrefix())) {
+    vrf.addToFibBatch(entry);
   }
 
-  if (prefixes.size() == ribEntries.size()) {
-    auto routeAttributeOverwriteTimeMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - overwriteStartTime);
-
-    XLOGF(
-        INFO,
-        "Route attribute overwrite in a FullRibWalk for {} ribEntries took {} ms",
-        ribEntries.size(),
-        routeAttributeOverwriteTimeMs.count());
-    RibStatsDC::STATS_ribFullSyncRouteAttributeOverwriteTimeMs.addValue(
-        routeAttributeOverwriteTimeMs.count());
-  }
-
-  // Canonical FSDB publication covers the default VRF only.
-  if (isVrfCanonicalFsdbCapable(vrf.vrfId())) {
-    enqueueCanonicalRibUpdatesAfterCompute(prefixes);
-  }
+  // Fractional milliseconds, so the sum export adds up sub-millisecond routes.
+  RibStatsDC::STATS_ribRouteAttributeOverwriteTimeMs.addValue(
+      std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - startTime)
+          .count());
 }
 
 std::pair<bool, bool> RibDC::runBestPathSelection(
@@ -1582,7 +1548,19 @@ bool RibDC::shouldReadvertiseBestpathOnMultipathSizeChange(
   return bestpath && bestpath->attrs->hasNonTransitiveLbwExtCommunity();
 }
 
-void RibDC::onPrepareFibProgrammingComplete(bool fullSync) noexcept {
+void RibDC::onPrepareFibProgrammingComplete(
+    VrfId vrfId,
+    bool fullSync) noexcept {
+  /*
+   * After the whole pass, so the snapshot has every route's computed state.
+   * Before FsdbSyncer can be started below: its first snapshot covers this
+   * pass. The snapshot covers the default VRF only, so only its pass takes it.
+   */
+  if (isVrfCanonicalFsdbCapable(vrfId) && canonicalSnapshotPending_ &&
+      fsdbSyncerStarted_) {
+    enqueueCanonicalRibFullSnapshot("fsdb_connect");
+  }
+
   /*
    * The initial pending value publishes the state computed by the first
    * path-selection pass instead of leaving the subtree absent. It is false and
@@ -1605,30 +1583,20 @@ void RibDC::onPrepareFibProgrammingComplete(bool fullSync) noexcept {
   }
 }
 
-void RibDC::enqueueCanonicalRibUpdatesAfterCompute(
-    const folly::F14FastSet<folly::CIDRNetwork>& processedPrefixes) noexcept {
-  if (!canonicalRibUpdateQueue_ || !fsdbSyncerStarted_) {
+void RibDC::enqueueCanonicalRibUpdate(
+    VrfId vrfId,
+    const RibEntry& entry) noexcept {
+  // Canonical FSDB publication covers the default VRF only.
+  if (!isVrfCanonicalFsdbCapable(vrfId) || !canonicalRibUpdateQueue_ ||
+      !fsdbSyncerStarted_ || canonicalSnapshotPending_) {
     return;
   }
-
-  if (canonicalSnapshotPending_) {
-    enqueueCanonicalRibFullSnapshot("fsdb_connect");
-    return;
+  CanonicalRibPrefixUpdate update;
+  update.prefix = entry.getPrefix();
+  if (auto entryInput = buildCanonicalRibEntryInput(entry)) {
+    update.entry = std::move(*entryInput);
   }
-
-  const auto& ribEntries = defaultVrf_.ribEntries();
-  for (const auto& prefix : processedPrefixes) {
-    CanonicalRibPrefixUpdate update;
-    update.prefix = prefix;
-    auto entryIt = ribEntries.find(prefix);
-    if (entryIt != ribEntries.end()) {
-      auto entryInput = buildCanonicalRibEntryInput(entryIt->second);
-      if (entryInput) {
-        update.entry = std::move(*entryInput);
-      }
-    }
-    canonicalRibUpdateQueue_->pushPrefixUpdate(std::move(update));
-  }
+  canonicalRibUpdateQueue_->pushPrefixUpdate(std::move(update));
 }
 
 /*

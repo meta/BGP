@@ -436,9 +436,10 @@ void MockRib::configureCanonicalRibProducerForTest(
 void MockRib::processSingleRibInUpdateForTest(
     const TinyPeerInfo& peer,
     std::shared_ptr<const BgpPath> attrs,
-    const PrefixPathId& prefixPathId) {
+    const PrefixPathId& prefixPathId,
+    VrfId vrfId) {
   auto* nexthopInfo = getNexthopInfo(attrs);
-  defaultVrf_.processSingleRibInUpdate(
+  createVrf(vrfId).processSingleRibInUpdate(
       peer,
       std::move(attrs),
       prefixPathId,
@@ -450,6 +451,10 @@ void MockRib::processSingleRibInUpdateForTest(
 
 void MockRib::enqueueCanonicalRibFullSnapshotForTest() {
   enqueueCanonicalRibFullSnapshot("test");
+}
+
+void MockRib::setCanonicalSnapshotPendingForTest() {
+  canonicalSnapshotPending_ = true;
 }
 
 void MockRib::setRouteFilterPolicy(
@@ -905,8 +910,9 @@ void RibFixture::setUpFsdb() {
 }
 
 void RibFixture::completeFibProgrammingPass(bool fullSync) {
-  rib_->evb_.runInEventBaseThreadAndWait(
-      [this, fullSync]() { rib_->onPrepareFibProgrammingComplete(fullSync); });
+  rib_->evb_.runInEventBaseThreadAndWait([this, fullSync]() {
+    rib_->onPrepareFibProgrammingComplete(fboss::kDefaultVrf, fullSync);
+  });
 }
 
 bool RibFixture::isFsdbSyncerStarted() const {

@@ -1730,12 +1730,12 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
         "Start full sync best path selection for {} ribEntries",
         ribEntries.size());
   }
+  // whether every rib entry goes through path selection in this pass
+  bool allEntriesSelected = true;
   /*
-   * record rib entries that "needPathSelection", which need to go through
-   * route attribute policy again
+   * record start time before we perform path selection; the full-sync time
+   * below covers path selection and the route attribute policy
    */
-  folly::F14FastSet<folly::CIDRNetwork> prefixesToOverwriteRouteAttributes;
-  // record start time before we perform path selection
   auto ribPolicyProcessingStartTime = std::chrono::steady_clock::now();
   for (auto& [prefix, ribEntry] : ribEntries) {
     /*
@@ -1744,10 +1744,9 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
      * multipath nexthops.
      */
     if (!fullSync && !ribEntry.needPathSelection()) {
+      allEntriesSelected = false;
       continue;
     }
-
-    prefixesToOverwriteRouteAttributes.insert(prefix);
 
     auto pathSelectionStartTime = std::chrono::steady_clock::now();
     auto [bestpathChanged, nexthopChanged] =
@@ -1776,6 +1775,9 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
      * modified after a peer's detach point is strictly ahead of that peer's
      * detach version (the ordering AdjRibGroup::isEntryShared relies on).
      */
+
+    applyCteRouteAttributes(*vrf, ribEntry);
+    enqueueCanonicalRibUpdate(vrfId, ribEntry);
 
     // update fib for all entries if fullsync
     if (fullSync) {
@@ -1867,7 +1869,7 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
       vrf->addToFibBatch(ribEntry);
     }
   }
-  if (prefixesToOverwriteRouteAttributes.size() == ribEntries.size()) {
+  if (allEntriesSelected) {
     auto pathSelectionTimeMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - ribPolicyProcessingStartTime);
@@ -1891,13 +1893,6 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
   // ods logging whether at least 1 rib entry actively uses ucmp
   BgpStats::setUcmpActive(isUcmpActive);
 
-  /* Virtual hook: subclasses override to apply CTE route attribute overwrites.
-     Timing and full-sync stats are handled inside the override. */
-  // Route attribute policy applies to VRF 0 only.
-  if (isVrfCTECapable(vrfId)) {
-    overwriteRouteAttributes(*vrf, prefixesToOverwriteRouteAttributes);
-  }
-
   /*
    * Generic post-path-selection hook, invoked once per pass after path
    * selection and route-attribute overwrite, before the fibBatchList_
@@ -1905,7 +1900,7 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
    * platform-specific end-of-pass work. RibBase neither knows nor performs
    * any such work itself.
    */
-  onPrepareFibProgrammingComplete(fullSync);
+  onPrepareFibProgrammingComplete(vrfId, fullSync);
   vrf->ribCounters().publishInactivePathCounters();
 
   // If no entry in fib update list and not full sync, skip fib programming

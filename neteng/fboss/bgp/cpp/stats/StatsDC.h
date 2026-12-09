@@ -109,15 +109,13 @@ DECLARE_timeseries(raPolicyRcvd);
 inline constexpr auto kRaPolicyUpdate = "bgpd.ribPolicy.numUpdatedRaPolicy";
 DECLARE_timeseries(raPolicyUpdate);
 
-// time for rib to overwrite route attributes per route
+/*
+ * time for rib to overwrite route attributes per route, in fractional ms;
+ * the sum export is the total route attribute policy time per window
+ */
 inline constexpr auto kRibRouteAttributeOverwriteTimeMs =
     "bgpd.rib.routeAttributeOverwriteTimeMs";
 DECLARE_quantile_stat(ribRouteAttributeOverwriteTimeMs);
-
-// time for rib to overwrite route attributes in a full sync
-inline constexpr auto ribFullSyncRouteAttributeOverwriteTimeMs =
-    "bgpd.rib.fullSyncRouteAttributeOverwriteTimeMs";
-DECLARE_quantile_stat(ribFullSyncRouteAttributeOverwriteTimeMs);
 
 // Prefix upserts included in submitted canonical updates.
 inline constexpr auto kCanonicalRibExportUpsert =

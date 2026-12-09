@@ -246,8 +246,11 @@ class MockRib : public RibDC {
   void processSingleRibInUpdateForTest(
       const TinyPeerInfo& peer,
       std::shared_ptr<const BgpPath> attrs,
-      const PrefixPathId& prefixPathId);
+      const PrefixPathId& prefixPathId,
+      VrfId vrfId = fboss::kDefaultVrf);
   void enqueueCanonicalRibFullSnapshotForTest();
+  // As if FSDB reconnected while the RIB could not take a snapshot.
+  void setCanonicalSnapshotPendingForTest();
 
   folly::F14NodeMap<uint32_t, std::shared_ptr<RouteInfo>> getMultipath(
       const folly::CIDRNetwork& prefix);

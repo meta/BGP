@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <fb303/ThreadCachedServiceData.h>
 #include <folly/coro/AsyncScope.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Sleep.h>
@@ -26,6 +27,12 @@
   friend class RibFixtureAddPathTestSuite;                                     \
   friend class RibFsdbFixture;                                                 \
   FRIEND_TEST(RibFixtureAddPathTestSuite, LbwProgramFibTest);                  \
+  FRIEND_TEST(                                                                 \
+      RibFixtureAddPathTestSuite,                                              \
+      PolicyAppliedWhenOnlyNonBestMultipathChanges);                           \
+  FRIEND_TEST(                                                                 \
+      RibFixtureAddPathTestSuite, PolicyAppliedToRouteWithdrawnInSamePass);    \
+  FRIEND_TEST(RibFixtureAddPathTestSuite, PolicyAppliedToDefaultVrfOnly);      \
   FRIEND_TEST(                                                                 \
       RibFixtureAddPathTestSuite, SetGetClearRouteAttributePolicyTest);        \
   FRIEND_TEST(                                                                 \
@@ -80,6 +87,7 @@
       RibFixtureAddPathTestSuite, StopJoinsCoroutinesBeforeResettingTimer);
 
 #include "configerator/structs/neteng/bgp_policy/thrift/gen-cpp2/rib_policy_types.h"
+#include "neteng/fboss/bgp/cpp/stats/StatsDC.h"
 #include "neteng/fboss/bgp/cpp/tests/RetryUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/RibFsdbPolicyTestFixture.h"
 #include "neteng/fboss/bgp/cpp/tests/RibPolicyUtils.h"
@@ -141,6 +149,167 @@ TEST_P(
 
   sendBackupUpdate(folly::IPAddress("2001:db8:ffff::2"));
   sendBackupUpdate(std::optional<folly::IPAddress>{});
+}
+
+/*
+ * Test a full sync applies the route attribute policy to each route as it is
+ * selected: every route is sent to FIB once, and only the matched route gets
+ * the policy LBW.
+ */
+TEST_P(
+    RibFixtureAddPathTestSuite,
+    FullSyncAppliesRouteAttributePolicyPerRoute) {
+  const auto matchedPrefix = folly::IPAddress::createNetwork("1::/64");
+  const auto unmatchedPrefix = folly::IPAddress::createNetwork("2::/64");
+
+  auto attrs =
+      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
+  attrs->setNexthop(kLocalRouteV4Nexthop);
+  attrs->publish();
+  sendAnnouncement(
+      PrefixPathIds{
+          {matchedPrefix, kDefaultPathID}, {unmatchedPrefix, kDefaultPathID}},
+      localPeer_,
+      attrs);
+
+  auto result = sendRouteAttributePolicySet(createTRouteAttributePolicyLbw(
+      {matchedPrefix},
+      kLbw10G,
+      "stmt1",
+      std::chrono::seconds(std::time(nullptr)).count() + 3600));
+  ASSERT_TRUE(*result.success());
+  rib_->waitForRouteAttributePolicyUpdate();
+
+  auto ribFuture = rib_->getRibPrepareFibProgrammingFuture();
+  sendInitialPathComputation();
+  ribFuture.wait();
+
+  EXPECT_EQ(2, rib_->fibItems.size());
+  ASSERT_TRUE(rib_->fibItems.contains(matchedPrefix));
+  ASSERT_TRUE(rib_->fibItems.contains(unmatchedPrefix));
+  EXPECT_EQ(
+      kLbw10G,
+      rib_->fibItems.at(matchedPrefix).getRibPolicyUcmpWeight().value());
+  EXPECT_FALSE(
+      rib_->fibItems.at(unmatchedPrefix).getRibPolicyUcmpWeight().has_value());
+
+  // The per-route time is exported as a sum, the total policy time per window.
+  EXPECT_TRUE(
+      facebook::fb303::ThreadCachedServiceData::getShared()->hasCounter(
+          fmt::format(
+              "{}.sum.60", RibStatsDC::kRibRouteAttributeOverwriteTimeMs)));
+}
+
+/*
+ * Test an incremental pass in which only a non-best multipath changes (same
+ * bestpath and nexthops) while the route attribute policy gives the route an
+ * LBW: the route takes the multipath-only branch, which skips the rest of the
+ * iteration, and must still reach FIB with the policy LBW.
+ */
+TEST_P(
+    RibFixtureAddPathTestSuite,
+    PolicyAppliedWhenOnlyNonBestMultipathChanges) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    rib_->defaultVrf_.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
+    auto& entry = rib_->defaultVrf_.ribEntries().at(kV4Prefix1);
+    const auto addPath = [&](uint32_t pathId,
+                             const folly::IPAddress& nexthop,
+                             uint32_t communityCount) {
+      auto attrs = std::make_shared<facebook::bgp::BgpPath>(
+          *buildBgpPathFields(4, communityCount, 4, 4));
+      attrs->setNexthop(nexthop);
+      attrs->publish();
+      entry.updatePath(eBgpPeer1_, attrs, true, pathId);
+    };
+    addPath(1, kV4Nexthop1, 4);
+    addPath(2, kV4Nexthop2, 4);
+    entry.requirePathSelection();
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+    ASSERT_EQ(2, entry.getMultipaths().size());
+    const auto bestpath = entry.getBestPath();
+    entry.commitMultipaths();
+    entry.commitMultipathNexthops();
+    entry.commitBestpath();
+
+    // Only path 2's communities change; bestpath and nexthops stay the same.
+    addPath(2, kV4Nexthop2, 5);
+    rib_->routeAttributePolicy_ = std::make_unique<RouteAttributePolicy>(
+        createTRouteAttributePolicyLbw({kV4Prefix1}, kLbw10G));
+    entry.requirePathSelection();
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+
+    EXPECT_EQ(bestpath, entry.getBestPath());
+    ASSERT_TRUE(rib_->fibItems.contains(kV4Prefix1));
+    EXPECT_EQ(
+        kLbw10G,
+        rib_->fibItems.at(kV4Prefix1).getRibPolicyUcmpWeight().value());
+  });
+}
+
+/*
+ * Test a route that loses its last path in the same pass as the route
+ * attribute policy gives it an LBW: the withdrawal still reaches FIB.
+ */
+TEST_P(RibFixtureAddPathTestSuite, PolicyAppliedToRouteWithdrawnInSamePass) {
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    rib_->defaultVrf_.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
+    auto& entry = rib_->defaultVrf_.ribEntries().at(kV4Prefix1);
+    auto attrs = std::make_shared<facebook::bgp::BgpPath>(
+        *buildBgpPathFields(4, 4, 4, 4));
+    attrs->setNexthop(kV4Nexthop1);
+    attrs->publish();
+    entry.updatePath(eBgpPeer1_, attrs, true, kDefaultPathID);
+    entry.requirePathSelection();
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+    ASSERT_NE(nullptr, entry.getBestPath());
+    entry.commitMultipaths();
+    entry.commitMultipathNexthops();
+    entry.commitBestpath();
+
+    entry.updatePath(eBgpPeer1_, nullptr, true, kDefaultPathID);
+    rib_->routeAttributePolicy_ = std::make_unique<RouteAttributePolicy>(
+        createTRouteAttributePolicyLbw({kV4Prefix1}, kLbw10G));
+    entry.requirePathSelection();
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+
+    ASSERT_TRUE(rib_->fibItems.contains(kV4Prefix1));
+    EXPECT_EQ(nullptr, rib_->fibItems.at(kV4Prefix1).getBestPath());
+  });
+}
+
+/*
+ * Test the route attribute policy applies to the default VRF only: the same
+ * matched prefix gets the policy LBW in the default VRF and none in another
+ * VRF.
+ */
+TEST_P(RibFixtureAddPathTestSuite, PolicyAppliedToDefaultVrfOnly) {
+  constexpr VrfId kTestVrf{1};
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    rib_->routeAttributePolicy_ = std::make_unique<RouteAttributePolicy>(
+        createTRouteAttributePolicyLbw({kV4Prefix1}, kLbw10G));
+    auto attrs = std::make_shared<facebook::bgp::BgpPath>(
+        *buildBgpPathFields(4, 4, 4, 4));
+    attrs->setNexthop(kV4Nexthop1);
+    attrs->publish();
+    for (const auto vrfId : {fboss::kDefaultVrf, kTestVrf}) {
+      auto& ribEntries = rib_->createVrf(vrfId).ribEntries();
+      ribEntries.emplace(kV4Prefix1, RibEntry(kV4Prefix1));
+      auto& entry = ribEntries.at(kV4Prefix1);
+      entry.updatePath(eBgpPeer1_, attrs, true, kDefaultPathID);
+      entry.requirePathSelection();
+    }
+
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+    ASSERT_TRUE(rib_->fibItems.contains(kV4Prefix1));
+    EXPECT_EQ(
+        kLbw10G,
+        rib_->fibItems.at(kV4Prefix1).getRibPolicyUcmpWeight().value());
+
+    rib_->prepareFibProgramming(kTestVrf);
+    ASSERT_TRUE(rib_->fibItems.contains(kV4Prefix1));
+    EXPECT_FALSE(
+        rib_->fibItems.at(kV4Prefix1).getRibPolicyUcmpWeight().has_value());
+  });
 }
 
 /*

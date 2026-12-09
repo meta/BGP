@@ -548,7 +548,16 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * platform-specific end-of-pass work. RibBase performs no such work itself,
    * keeping the base class free of platform-domain logic.
    */
-  virtual void onPrepareFibProgrammingComplete(bool /*fullSync*/) noexcept {}
+  virtual void onPrepareFibProgrammingComplete(
+      VrfId /*vrfId*/,
+      bool /*fullSync*/) noexcept {}
+  /*
+   * Called by prepareFibProgramming for each route after its path selection
+   * and route attribute policy.
+   */
+  virtual void enqueueCanonicalRibUpdate(
+      VrfId /*vrfId*/,
+      const RibEntry& /*entry*/) noexcept {}
   virtual void postRouteFilterPolicyReplaced() {}
 
   /*
@@ -809,7 +818,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   bgp::coro::MergeQueue<RibPolicyMessage> ribPolicyMsgQ_;
 
-  /* TODO: Move out of RibBase once overwriteRouteAttributes,
+  /* TODO: Move out of RibBase once applyCteRouteAttributes,
      createTRibEntry, and thrift getters no longer access it from RibBase */
   std::unique_ptr<RouteAttributePolicy> routeAttributePolicy_{nullptr};
   /*
@@ -1083,18 +1092,11 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   void enqueueRibPolicyMsg(RibPolicyMessage msg) noexcept;
 
-  virtual void overwriteRouteAttributes(
-      RibVrf& /* vrf */,
-      const folly::F14FastSet<folly::CIDRNetwork>& /* prefixes */) {}
-
   /*
-   * Whether route attribute policy (CTE) applies to the VRF. Only the default
-   * VRF for now: the CTE affected-prefix cache is keyed by prefix alone, so it
-   * cannot describe more than one VRF.
+   * Called by prepareFibProgramming for each route right after path selection.
+   * RibDC applies the route attribute policy to routes in the default VRF.
    */
-  static bool isVrfCTECapable(VrfId vrfId) noexcept {
-    return vrfId == fboss::kDefaultVrf;
-  }
+  virtual void applyCteRouteAttributes(RibVrf& /*vrf*/, RibEntry& /*entry*/) {}
 
   /**
    * Replace RibPolicy: save to disk, then trigger fib programming when there

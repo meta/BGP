@@ -201,10 +201,19 @@ class RibDC : public RibBase {
   /*
    * DC-only end-of-pass hook. Overrides the generic
    * RibBase::onPrepareFibProgrammingComplete. It queues pending partial-drain
-   * state, releases a deferred canonical snapshot, and starts FsdbSyncer after
-   * the initial full-RIB computation so its first snapshot is complete.
+   * state, releases a deferred canonical snapshot after a default-VRF pass,
+   * and starts FsdbSyncer after the initial full-RIB computation so its first
+   * snapshot is complete.
    */
-  void onPrepareFibProgrammingComplete(bool fullSync) noexcept override;
+  void onPrepareFibProgrammingComplete(VrfId vrfId, bool fullSync) noexcept
+      override;
+  /*
+   * Queues `entry` for canonical RIB export. Skipped outside the default VRF,
+   * before FsdbSyncer starts, and while a full snapshot is pending, which
+   * covers the route instead.
+   */
+  void enqueueCanonicalRibUpdate(VrfId vrfId, const RibEntry& entry) noexcept
+      override;
   /*
    * Enqueue the current partial-drain state into the cache owned by
    * FsdbSyncer. DC-only, called only from
@@ -220,9 +229,12 @@ class RibDC : public RibBase {
       std::unique_ptr<RibPolicy> newRibPolicy,
       bool isBootstrap = false) override;
 
-  void overwriteRouteAttributes(
-      RibVrf& vrf,
-      const folly::F14FastSet<folly::CIDRNetwork>& prefixes) override;
+  /*
+   * Apply the route attribute policy to `entry` after path selection. Skipped
+   * outside the default VRF. A route that matches no statement has its
+   * route-level LBW reset. A changed route is added to the VRF's FIB batch.
+   */
+  void applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) override;
 
   folly::coro::Task<void> processRibPolicyMsgLoop() noexcept override;
   /* CPS message handlers — DC-only. No virtuals on RibBase; RibDC's
@@ -375,6 +387,15 @@ class RibDC : public RibBase {
     return vrfId == fboss::kDefaultVrf;
   }
 
+  /*
+   * Whether route attribute policy (CTE) applies to the VRF. Only the default
+   * VRF for now: the CTE affected-prefix cache is keyed by prefix alone, so it
+   * cannot describe more than one VRF.
+   */
+  static bool isVrfCTECapable(VrfId vrfId) noexcept {
+    return vrfId == fboss::kDefaultVrf;
+  }
+
   /* FSDB reconnect notification and canonical update-queue wiring. */
   void configureCanonicalRibExport(FsdbSyncer& fsdbSyncer);
   folly::coro::Task<void> consumeCanonicalRibSnapshotRequests(
@@ -401,8 +422,6 @@ class RibDC : public RibBase {
   /* Continuous FSDB export after the current RIB computation completes. */
   std::optional<CanonicalRibEntryInput> buildCanonicalRibEntryInput(
       const RibEntry& ribEntry);
-  void enqueueCanonicalRibUpdatesAfterCompute(
-      const folly::F14FastSet<folly::CIDRNetwork>& processedPrefixes) noexcept;
   void enqueueCanonicalRibFullSnapshot(std::string_view reason);
 
   /* Null when canonical RIB publication is disabled. */

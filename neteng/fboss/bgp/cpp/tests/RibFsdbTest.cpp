@@ -157,6 +157,83 @@ TEST_F(CanonicalRibProducerFixture, FullSnapshotIsOneOwningQueueMessage) {
   EXPECT_TRUE(containsPrefix(kV4Prefix2));
 }
 
+// Test an incremental pass publishes only the prefixes it recomputed.
+TEST_F(
+    CanonicalRibProducerFixture,
+    IncrementalPassPublishesRecomputedPrefixes) {
+  const PrefixPathId first{kV4Prefix1, kDefaultPathID};
+  const PrefixPathId second{kV4Prefix2, kDefaultPathID};
+  auto fibFuture = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([this, &first, &second]() {
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, attr_, first);
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, attr_, second);
+    rib_->prepareFibProgramming(fboss::kDefaultVrf, /* fullSync */ true);
+  });
+  fibFuture.wait();
+  ASSERT_EQ(updateQueue_->size(), 2);
+  folly::coro::blockingWait(updateQueue_->pop());
+  folly::coro::blockingWait(updateQueue_->pop());
+
+  fibFuture = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([this, &second]() {
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, nullptr, second);
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+  });
+  fibFuture.wait();
+
+  ASSERT_EQ(updateQueue_->size(), 1);
+  auto queued = folly::coro::blockingWait(updateQueue_->pop());
+  ASSERT_TRUE(std::holds_alternative<CanonicalRibPrefixUpdate>(queued));
+  const auto& update = std::get<CanonicalRibPrefixUpdate>(queued);
+  EXPECT_EQ(update.prefix, kV4Prefix2);
+  EXPECT_FALSE(update.entry.has_value());
+}
+
+// Test a pending snapshot is taken after the pass instead of prefix updates.
+TEST_F(CanonicalRibProducerFixture, PendingSnapshotReplacesPrefixUpdates) {
+  const PrefixPathId first{kV4Prefix1, kDefaultPathID};
+  const PrefixPathId second{kV4Prefix2, kDefaultPathID};
+  rib_->getEventBase().runInEventBaseThreadAndWait([this, &first, &second]() {
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, attr_, first);
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, attr_, second);
+    rib_->setCanonicalSnapshotPendingForTest();
+    rib_->prepareFibProgramming(fboss::kDefaultVrf);
+  });
+
+  ASSERT_EQ(updateQueue_->size(), 1);
+  auto queued = folly::coro::blockingWait(updateQueue_->pop());
+  ASSERT_TRUE(std::holds_alternative<CanonicalRibFullSnapshotInput>(queued));
+  const auto& snapshot = std::get<CanonicalRibFullSnapshotInput>(queued);
+  ASSERT_EQ(snapshot.entries.size(), 2);
+  for (const auto& entry : snapshot.entries) {
+    EXPECT_TRUE(entry.entry.has_value());
+  }
+}
+
+// Test a pending snapshot is taken after a default-VRF pass, not any VRF's.
+TEST_F(CanonicalRibProducerFixture, PendingSnapshotWaitsForDefaultVrfPass) {
+  constexpr VrfId kTestVrf{1};
+  const PrefixPathId prefixPathId{kV4Prefix1, kDefaultPathID};
+  rib_->getEventBase().runInEventBaseThreadAndWait([this, &prefixPathId]() {
+    rib_->processSingleRibInUpdateForTest(eBgpPeer1_, attr_, prefixPathId);
+    rib_->processSingleRibInUpdateForTest(
+        eBgpPeer1_, attr_, prefixPathId, kTestVrf);
+    rib_->setCanonicalSnapshotPendingForTest();
+    rib_->prepareFibProgramming(kTestVrf);
+  });
+  EXPECT_TRUE(updateQueue_->empty());
+
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [this]() { rib_->prepareFibProgramming(fboss::kDefaultVrf); });
+
+  ASSERT_EQ(updateQueue_->size(), 1);
+  auto queued = folly::coro::blockingWait(updateQueue_->pop());
+  ASSERT_TRUE(std::holds_alternative<CanonicalRibFullSnapshotInput>(queued));
+  const auto& snapshot = std::get<CanonicalRibFullSnapshotInput>(queued);
+  ASSERT_EQ(snapshot.entries.size(), 1);
+  EXPECT_EQ(snapshot.entries.front().prefix, kV4Prefix1);
+}
+
 class CanonicalRibFsdbFixture : public RibFixture {
  public:
   void SetUp() override {

@@ -5152,9 +5152,6 @@ TEST_F(RibFixture, MultipleFullSyncRequest) {
   WITH_RETRIES({
     facebook::fb303::ThreadCachedServiceData::getShared()->getCounter(
         fmt::format("{}.avg.60", RibStats::ribFullSyncPathSelectionTimeMs));
-    facebook::fb303::ThreadCachedServiceData::getShared()->getCounter(
-        fmt::format(
-            "{}.avg.60", RibStatsDC::ribFullSyncRouteAttributeOverwriteTimeMs));
   });
 }
 

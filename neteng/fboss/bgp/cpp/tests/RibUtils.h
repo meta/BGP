@@ -150,6 +150,24 @@ class MockFib : public Fib {
 
   bool isFullSynced() const override;
 
+  MOCK_METHOD(
+      std::optional<std::string>,
+      checkControllerVxlanConfig,
+      (),
+      (const, override));
+  MOCK_METHOD(bool, requiresDefaultVrfSync, (), (const, override));
+
+  MOCK_METHOD(
+      std::optional<FibOutRoute>,
+      updateControllerVxlanRoute,
+      (const folly::CIDRNetwork&,
+       const std::shared_ptr<const BgpPath>&,
+       const std::shared_ptr<const WeightedNexthopMap>&,
+       VrfId,
+       VrfId,
+       bool),
+      (override));
+
   /** Stage one mock FIB request and return its normalized form. */
   std::optional<FibOutRoute> updateUnicastRoute(
       const folly::CIDRNetwork& prefix,
@@ -167,6 +185,11 @@ class MockFib : public Fib {
   folly::coro::Task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
+
+  void setFibProgrammedMessageHandler(
+      std::function<void(const FibProgrammedMessage&)> handler) {
+    fibProgrammedMessageHandler_ = std::move(handler);
+  }
 
   /*
    * Return a Future which will be satisfied when Fib finishes program() call.
@@ -188,6 +211,7 @@ class MockFib : public Fib {
   bool fullSynced_{false};
   bool isConnected_{true};
   FibProgrammedPfxs waitForAck_{};
+  std::function<void(const FibProgrammedMessage&)> fibProgrammedMessageHandler_;
 
   folly::EventBase* const evb_;
   folly::coro::CancellableAsyncScope& asyncScope_;
@@ -461,7 +485,9 @@ class RibFixture : public testing::Test {
 
   void createFsdbTestResources();
   void setUpFsdb();
-  void completeFibProgrammingPass(bool fullSync);
+  void completeFibProgrammingPass(
+      bool fullSync,
+      VrfId vrfId = fboss::kDefaultVrf);
   bool isFsdbSyncerStarted() const;
   bool isCanonicalRibUpdateQueueEmpty() const;
   // True once Rib has run its initial path computation (initial full-sync).

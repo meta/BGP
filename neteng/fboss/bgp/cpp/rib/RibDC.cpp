@@ -1571,7 +1571,8 @@ void RibDC::onPrepareFibProgrammingComplete(
     partialDrainEnqueuePending_ = false;
   }
 
-  if (fullSync && fsdbSyncer_ && !fsdbSyncerStarted_) {
+  if (vrfId == fboss::kDefaultVrf && fullSync && fsdbSyncer_ &&
+      !fsdbSyncerStarted_) {
     /*
      * start() blocks this RIB EventBase turn. A connection may notify the
      * snapshot consumer concurrently, but that consumer cannot run on this
@@ -1689,12 +1690,14 @@ std::pair<bool, bool> RibDC::selectBestPath(
     mp = multiPathSelection(entry, routes, multipathSelector);
   }
 
-  accumulateAggregateWeightsAndTopoInfo(
-      entry, mp, input.oldNexthopAndTopoInfo, quantizer);
-
+  // Best-path selection filters the next-hop candidates by forwarding type.
+  // Calculate aggregate weights and topology from the filtered set.
   if (!failedCpsNativeCriteria) {
     bestPathSelection(entry, mp.selectedPaths, bestpathSelector);
   }
+
+  accumulateAggregateWeightsAndTopoInfo(
+      entry, mp, input.oldNexthopAndTopoInfo, quantizer);
 
   auto newNhWtMap = buildAndNormalizeWeightedNexthops(
       entry, mp.selectedPaths, computeUcmp, ucmpWidth, mp.lbwMultiplier);

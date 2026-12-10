@@ -94,6 +94,16 @@ class BgpServiceBase
    */
   folly::coro::Task<void> co_deleteVrf(int32_t vrfId) override;
 
+  folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TControllerRouteState>>
+  co_getControllerRoutes(int32_t vrfId) override;
+
+  folly::coro::Task<void> co_applyControllerRouteDelta(
+      int32_t vrfId,
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TControllerRouteDelta> delta)
+      override;
+
   /**
    * [Logging]
    *

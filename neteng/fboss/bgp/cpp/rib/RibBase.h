@@ -30,6 +30,7 @@
 #include <folly/container/F14Set.h>
 #include <folly/coro/AsyncScope.h>
 #include <folly/coro/Task.h>
+#include <folly/futures/SharedPromise.h>
 #include <folly/io/async/AsyncTimeout.h>
 #include <folly/io/async/EventBase.h>
 
@@ -294,6 +295,8 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   void deleteVrf(VrfId vrfId);
 
+  folly::coro::Task<void> co_deleteVrf(VrfId vrfId);
+
   // Return the routing table for `vrfId`, or nullptr if it does not exist.
   RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) noexcept;
   const RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) const noexcept;
@@ -301,11 +304,6 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   // Whether non-default VRFs have BGP sessions to advertise their routes to.
   bool isBgpInVrfSupported() const noexcept {
     return bgpInVrfSupported_;
-  }
-
-  // Whether the FIB adapters can program a selected non-default VRF.
-  bool isFibInVrfSupported() const noexcept {
-    return fibInVrfSupported_;
   }
 
   /*
@@ -367,9 +365,9 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
       const std::set<facebook::neteng::fboss::bgp_attr::TIpPrefix>& prefixes);
 
   /*
-   * VRF route API, called on the RIB event base. A route comes from the local
-   * pseudo-peer (kV4LocalPeerInfo) with the default path ID, and follows the
-   * RIB-in path of a received route: best-path selection, then FIB programming
+   * VRF route API, called on the RIB event base. Each source has its own
+   * pseudo-peer and uses the default path ID. A route follows the RIB-in path
+   * of a received route: best-path selection, then FIB programming
    * and advertisement once the VRF has received its initial path computation.
    * Each throws std::invalid_argument for a non-existent VRF, before changing
    * any route.
@@ -384,12 +382,21 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
       VrfId vrfId,
       const folly::F14FastMap<
           std::shared_ptr<const BgpPath>,
-          std::vector<folly::CIDRNetwork>>& pathToPrefixesMap);
+          std::vector<folly::CIDRNetwork>>& pathToPrefixesMap,
+      const TinyPeerInfo& source = kV4LocalPeerInfo);
 
   // Deletes each prefix in @prefixes from @vrfId; absent routes are skipped.
   void deleteRoutesInVrf(
       VrfId vrfId,
-      const folly::F14FastSet<folly::CIDRNetwork>& prefixes);
+      const folly::F14FastSet<folly::CIDRNetwork>& prefixes,
+      const TinyPeerInfo& source = kV4LocalPeerInfo);
+
+  neteng::fboss::bgp::thrift::TControllerRouteState getControllerRoutes(
+      VrfId vrfId);
+
+  void applyControllerRouteDelta(
+      VrfId vrfId,
+      const neteng::fboss::bgp::thrift::TControllerRouteDelta& delta);
 
   // Return a copy of one VRF's local routes; empty for an unknown VRF.
   folly::F14NodeMap<folly::CIDRNetwork, LocalRoute> getLocalRoutes(
@@ -740,7 +747,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
 
   static void bestPathSelection(
       RibEntry& entry,
-      const std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
+      std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
       const std::unique_ptr<RouteInfoSelector>& bestpathSelector) noexcept;
 
   static WeightedNexthopMap buildAndNormalizeWeightedNexthops(
@@ -832,8 +839,11 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   // Returns the RibVrf for @vrfId; throws std::invalid_argument if absent.
   RibVrf& getVrfForRouteApi(VrfId vrfId, std::string_view operation);
 
-  // Whether @vrf has a local route for @prefix.
-  static bool hasLocalRoute(RibVrf& vrf, const folly::CIDRNetwork& prefix);
+  RibVrf& getVrfForControllerRoutes(VrfId vrfId);
+  static std::shared_ptr<RouteInfo> findRouteFromSource(
+      const RibVrf& vrf,
+      const folly::CIDRNetwork& prefix,
+      const TinyPeerInfo& source);
 
   /*
    * Member functions
@@ -1384,6 +1394,10 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
  private:
   // Routing tables owned by this RIB, keyed by VRF ID.
   folly::F14NodeMap<VrfId, std::unique_ptr<RibVrf>> ribVrfs_;
+
+  // The last FIB withdrawal acknowledgement releases the VRF delete waiters.
+  folly::F14FastMap<VrfId, std::shared_ptr<folly::SharedPromise<folly::Unit>>>
+      vrfDeleteWaiters_;
   RibVrf& defaultVrf_;
   // TODO: re-enable the quarantine VRF.
   // RibVrf& quarantineVrf_;
@@ -1392,9 +1406,6 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
 
   // TODO: Set once we require BGP sessions in VRF.
   bool bgpInVrfSupported_{false};
-
-  // TODO: Set once every FIB adapter can program a selected VRF.
-  bool fibInVrfSupported_{false};
 
 /*
  * per class placeholder for test code injection

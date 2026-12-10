@@ -15,15 +15,18 @@
  */
 
 #include <boost/filesystem.hpp>
+#include <algorithm>
 #include <cmath>
 #include <exception>
 
 #include <folly/CppAttributes.h>
 #include <folly/FileUtil.h>
+#include <folly/ScopeGuard.h>
 #include <folly/container/F14Set.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/CurrentExecutor.h>
 #include <folly/coro/Sleep.h>
+#include <folly/futures/Future.h>
 #include <folly/io/async/AsyncTimeout.h>
 #include <folly/json/json.h>
 #include <folly/logging/xlog.h>
@@ -268,7 +271,71 @@ void RibBase::deleteVrf(VrfId vrfId) {
   it->second->stop();
   ribVrfs_.erase(it);
 
+  auto waiters = vrfDeleteWaiters_.find(vrfId);
+  if (waiters != vrfDeleteWaiters_.end()) {
+    const auto drained = std::move(waiters->second);
+    vrfDeleteWaiters_.erase(waiters);
+    if (!drained->isFulfilled()) {
+      drained->setValue();
+    }
+  }
   XLOGF(INFO, "Removed the RIB context for VRF {}", vrfId);
+}
+
+folly::coro::Task<void> RibBase::co_deleteVrf(VrfId vrfId) {
+  CHECK(evb_.isInEventBaseThread());
+  if (vrfId == fboss::kDefaultVrf || vrfId == fboss::kQuarantineVrfId) {
+    throw BgpError(fmt::format("Cannot delete reserved VRF {}", vrfId));
+  }
+
+  const auto* vrf = findVrf(vrfId);
+  if (!vrf) {
+    co_return;
+  }
+  const auto numRoutes = vrf->ribEntries().size();
+  if (numRoutes == 0) {
+    deleteVrf(vrfId);
+    co_return;
+  }
+  if (vrf->ribCounters().totalPaths() != 0) {
+    throw BgpError(
+        fmt::format(
+            "Cannot delete VRF {} with {} remaining routes", vrfId, numRoutes));
+  }
+
+  auto waiters = vrfDeleteWaiters_.find(vrfId);
+  if (waiters == vrfDeleteWaiters_.end()) {
+    waiters =
+        vrfDeleteWaiters_
+            .emplace(
+                vrfId, std::make_shared<folly::SharedPromise<folly::Unit>>())
+            .first;
+  }
+  const auto drained = waiters->second;
+  SCOPE_EXIT {
+    const auto pending = vrfDeleteWaiters_.find(vrfId);
+    if (pending != vrfDeleteWaiters_.end() && pending->second == drained &&
+        drained.use_count() == 2) {
+      vrfDeleteWaiters_.erase(pending);
+    }
+  };
+
+  auto drainResult = co_await folly::coro::co_awaitTry(
+      drained->getSemiFuture().within(std::chrono::seconds{30}));
+  if (drainResult.hasException<folly::FutureTimeout>()) {
+    throw BgpError(fmt::format("VRF {} FIB withdrawals timed out", vrfId));
+  }
+  if (drainResult.hasException()) {
+    co_yield folly::coro::co_error(std::move(drainResult).exception());
+  }
+
+  // Deletion must run after the FIB acknowledgement handler releases its
+  // references to the RIB. Another waiter may already have removed this VRF.
+  co_await folly::coro::co_reschedule_on_current_executor;
+  const auto pending = vrfDeleteWaiters_.find(vrfId);
+  if (pending != vrfDeleteWaiters_.end() && pending->second == drained) {
+    deleteVrf(vrfId);
+  }
 }
 
 RibBase::~RibBase() {
@@ -434,8 +501,16 @@ folly::coro::Task<void> RibBase::processFibProgrammingMsgLoop() noexcept {
       continue;
     }
 
-    if (!fib_->isFullSynced() && !fullSync) {
-      XLOG(INFO, "Skipping add/delete route calls before syncFib.");
+    if (fib_->requiresDefaultVrfSync() && vrf.vrfId() != fboss::kDefaultVrf &&
+        !fib_->isFullSynced()) {
+      // Tenant VTEPs resolve through VRF 0. Keep the tenant's batch and
+      // fullSync flag until the VRF 0 FIB acknowledgement requeues the work.
+      continue;
+    }
+
+    if (!fib_->isFullSyncedForVrf(vrf.vrfId()) && !fullSync) {
+      XLOGF(
+          INFO, "Skipping add/delete before FIB sync for VRF {}", vrf.vrfId());
       continue;
     }
 
@@ -450,11 +525,6 @@ folly::coro::Task<void> RibBase::processFibProgrammingMsgLoop() noexcept {
        * accidentally reset that request to false.
        */
       vrf.setFullSync(false);
-      /*
-       * TODO_FIB_VRF: FibFboss::program() still calls the VRF-0 agent APIs
-       * (syncFib, addUnicastRoutes, deleteUnicastRoutes); vrfId only tags the
-       * completion message. Program each VRF through the vrf-aware agent APIs.
-       */
       co_await fib_->program(fullSync, vrf.vrfId());
     }
   }
@@ -681,8 +751,10 @@ void RibBase::processRibInAnnouncement(
      * can be advertised to peers before we send EoR. Process the aggregate
      * routes first
      */
+    auto* nexthopInfo =
+        peer == kVrfControllerPeerInfo ? nullptr : getNexthopInfo(attrs);
     auto aggs = vrf.processSingleRibInUpdate(
-        peer, attrs, pfxPathId, getNexthopInfo(attrs), unlinkRouteInfo);
+        peer, attrs, pfxPathId, nexthopInfo, unlinkRouteInfo);
     for (auto& [network, bgpAttrs] : aggs) {
       /*
        * aggs iterated here MUST be local originated routes, not received
@@ -862,7 +934,14 @@ void RibBase::runInitialPathComputation(VrfId vrfId) noexcept {
   // best path selection + notify programming FIB
   prepareFibProgramming(vrfId, true /* fullSync */);
 
-  // log BGP++ initialization event
+  /*
+   * VRF 0 emits the process-wide RIB_COMPUTED event after queuing its FIB
+   * sync. The event records path computation before the FIB acknowledges it.
+   */
+  if (vrfId != fboss::kDefaultVrf) {
+    return;
+  }
+
   BgpStats::logInitializationEvent("Rib", BgpInitializationEvent::RIB_COMPUTED);
 
   /*
@@ -1514,12 +1593,21 @@ void RibBase::accumulateAggregateWeightsAndTopoInfo(
 
 void RibBase::bestPathSelection(
     RibEntry& entry,
-    const std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
+    std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
     const std::unique_ptr<RouteInfoSelector>& bestpathSelector) noexcept {
   auto bestpath = bestpathSelector->selectRoutes(selectedPaths);
   CHECK(!bestpath.empty());
   entry.bestpath_ = bestpath[0];
   entry.installToFib_ = bestpath[0]->installToFib;
+  // The best path selects the forwarding type for the entire next-hop set.
+  // Keep only candidates that use the same type as the local best path.
+  // A single candidate already uses that type.
+  if (selectedPaths.size() > 1 && entry.bestpath_->getIsRouteLocal()) {
+    const bool controllerBest = entry.bestpath_->peer == kVrfControllerPeerInfo;
+    std::erase_if(selectedPaths, [controllerBest](const auto& path) {
+      return (path->peer == kVrfControllerPeerInfo) != controllerBest;
+    });
+  }
 }
 
 WeightedNexthopMap RibBase::buildAndNormalizeWeightedNexthops(
@@ -1619,10 +1707,10 @@ std::pair<bool, bool> RibBase::selectBestPath(
   auto mp = multiPathSelection(entry, routes, multipathSelector);
   auto& selectedPaths = mp.selectedPaths;
 
+  bestPathSelection(entry, selectedPaths, bestpathSelector);
+
   accumulateAggregateWeightsAndTopoInfo(
       entry, mp, input.oldNexthopAndTopoInfo, quantizer);
-
-  bestPathSelection(entry, selectedPaths, bestpathSelector);
 
   auto newNhWtMap = buildAndNormalizeWeightedNexthops(
       entry, selectedPaths, computeUcmp, ucmpWidth, mp.lbwMultiplier);
@@ -2063,8 +2151,18 @@ void RibBase::handleFibProgrammedMessage(
       ribOutQ_.push(RibOutMessage{msg.vrfId, RibInitialAnnouncementStart{}});
     }
 
-    // log BGP++ initialization event
-    BgpStats::logInitializationEvent("Rib", BgpInitializationEvent::EOR_SENT);
+    if (msg.vrfId == fboss::kDefaultVrf) {
+      BgpStats::logInitializationEvent("Rib", BgpInitializationEvent::EOR_SENT);
+    }
+  }
+
+  if (msg.isSync && msg.vrfId == fboss::kDefaultVrf &&
+      fib_->requiresDefaultVrfSync() && fib_->isFullSynced()) {
+    for (const auto& [vrfId, ribVrf] : ribVrfs_) {
+      if (vrfId != fboss::kDefaultVrf && ribVrf->fullSync()) {
+        fibProgrammingRequests_.push(*ribVrf);
+      }
+    }
   }
 
   // Update the time-stamp for lastest timestamp of programmed routes
@@ -2162,6 +2260,13 @@ void RibBase::handleFibProgrammedMessage(
   // Check if FIB is flushed (only local routes remain)
   if (ribEntries.size() <= vrf->localRoutes().size()) {
     FibStats::incrFibFlushed();
+  }
+
+  if (ribEntries.empty()) {
+    const auto waiters = vrfDeleteWaiters_.find(msg.vrfId);
+    if (waiters != vrfDeleteWaiters_.end() && !waiters->second->isFulfilled()) {
+      waiters->second->setValue();
+    }
   }
 }
 
@@ -2916,19 +3021,23 @@ RibVrf& RibBase::getVrfForRouteApi(VrfId vrfId, std::string_view operation) {
   return *vrf;
 }
 
-bool RibBase::hasLocalRoute(RibVrf& vrf, const folly::CIDRNetwork& prefix) {
-  auto entry = vrf.ribEntries().find(prefix);
-  return entry != vrf.ribEntries().end() &&
-      entry->second.getRouteInfo(
-          BgpPeerId{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId},
-          kDefaultPathID) != nullptr;
+std::shared_ptr<RouteInfo> RibBase::findRouteFromSource(
+    const RibVrf& vrf,
+    const folly::CIDRNetwork& prefix,
+    const TinyPeerInfo& source) {
+  const auto entry = vrf.ribEntries().find(prefix);
+  return entry == vrf.ribEntries().end()
+      ? nullptr
+      : entry->second.getRouteInfo(
+            BgpPeerId{source.addr, source.routerId}, kDefaultPathID);
 }
 
 void RibBase::addRoutesInVrf(
     VrfId vrfId,
     const folly::F14FastMap<
         std::shared_ptr<const BgpPath>,
-        std::vector<folly::CIDRNetwork>>& pathToPrefixesMap) {
+        std::vector<folly::CIDRNetwork>>& pathToPrefixesMap,
+    const TinyPeerInfo& source) {
   auto& vrf = getVrfForRouteApi(vrfId, "add");
   if (pathToPrefixesMap.contains(nullptr)) {
     throw std::invalid_argument("Cannot add routes without attributes");
@@ -2951,18 +3060,183 @@ void RibBase::addRoutesInVrf(
     for (const auto& prefix : prefixes) {
       pfxPathIds.emplace_back(prefix, kDefaultPathID);
     }
-    processRibInAnnouncement(vrf, kV4LocalPeerInfo, path, pfxPathIds);
+    processRibInAnnouncement(vrf, source, path, pfxPathIds);
   }
-  /*
-   * A non-default VRF stays in the RIB until every production FIB adapter can
-   * target that VRF. The current syncFib calls target VRF 0. Starting initial
-   * path computation here would replace the default-VRF routes.
-   *
-   * Once the adapters carry a VRF ID, the first route starts the initial path
-   * computation. Later routes are programmed incrementally.
-   */
-  if (vrfId != fboss::kDefaultVrf && isFibInVrfSupported() &&
-      !vrf.ribEoRReceived() && !vrf.pendingInitialPathComputation()) {
+}
+
+void RibBase::deleteRoutesInVrf(
+    VrfId vrfId,
+    const folly::F14FastSet<folly::CIDRNetwork>& prefixes,
+    const TinyPeerInfo& source) {
+  auto& vrf = getVrfForRouteApi(vrfId, "delete");
+  PrefixPathIds pfxPathIds;
+  for (const auto& prefix : prefixes) {
+    if (findRouteFromSource(vrf, prefix, source)) {
+      pfxPathIds.emplace_back(prefix, kDefaultPathID);
+    }
+  }
+  if (pfxPathIds.empty()) {
+    return;
+  }
+  processRibInWithdrawal(vrf, source, pfxPathIds);
+}
+
+namespace {
+
+folly::CIDRNetwork controllerRoutePrefix(
+    const network::thrift::IPPrefix& wire) {
+  const auto address = network::tryToIPAddress(*wire.prefixAddress());
+  const auto length = *wire.prefixLength();
+  if (!address || !address->isV6() || address->isIPv4Mapped() || length < 0 ||
+      length > 128 || address->mask(length) != *address) {
+    throw BgpError("Controller route requires a canonical IPv6 prefix");
+  }
+  return {*address, static_cast<uint8_t>(length)};
+}
+
+} // namespace
+
+RibVrf& RibBase::getVrfForControllerRoutes(VrfId vrfId) {
+  CHECK(evb_.isInEventBaseThread());
+  constexpr int32_t kMaxVni = (1 << 24) - 1;
+  if (vrfId <= fboss::kQuarantineVrfId || vrfId > kMaxVni) {
+    throw BgpError(fmt::format("Invalid Controller route VRF {}", vrfId));
+  }
+  auto* vrf = findVrf(vrfId);
+  if (!vrf) {
+    throw BgpError(fmt::format("Controller route VRF {} is absent", vrfId));
+  }
+  if (!fib_ || isBgpInVrfSupported()) {
+    throw BgpError(
+        "Controller VXLAN routes require a FIB adapter and disabled tenant BGP");
+  }
+  if (auto error = fib_->checkControllerVxlanConfig()) {
+    throw BgpError(std::move(*error));
+  }
+  return *vrf;
+}
+
+TControllerRouteState RibBase::getControllerRoutes(VrfId vrfId) {
+  const auto& vrf = getVrfForControllerRoutes(vrfId);
+  const BgpPeerId peerId{
+      kVrfControllerPeerInfo.addr, kVrfControllerPeerInfo.routerId};
+  TControllerRouteState result;
+  result.version().from_optional(vrf.controllerRouteVersion());
+  for (const auto& [prefix, entry] : vrf.ribEntries()) {
+    if (auto path = entry.getRouteInfo(peerId, kDefaultPathID)) {
+      auto& route = result.routes()->emplace_back();
+      route.prefix() = network::toIPPrefix(prefix);
+      route.remoteVtep() = network::toBinaryAddress(path->attrs->getNexthop());
+      route.nextHopVrfId() = fboss::kDefaultVrf;
+    } else if (entry.getAllPathsCnt() == 0) {
+      result.withdrawalsPending() = true;
+    }
+  }
+  return result;
+}
+
+void RibBase::applyControllerRouteDelta(
+    VrfId vrfId,
+    const TControllerRouteDelta& delta) {
+  auto& vrf = getVrfForControllerRoutes(vrfId);
+  const auto version = *delta.version();
+  const auto previousVersion = delta.previousVersion().to_optional();
+  const auto currentVersion = vrf.controllerRouteVersion();
+  const bool replay = currentVersion == version;
+  const bool replaceExisting = *delta.replaceExisting();
+  if (version < 0 || (currentVersion && version < *currentVersion)) {
+    throw BgpError("Invalid or stale Controller route version");
+  }
+  if (previousVersion &&
+      (version <= *previousVersion ||
+       (!replay && previousVersion != currentVersion))) {
+    throw BgpError("Controller route version does not match the RIB baseline");
+  }
+
+  folly::F14FastMap<folly::CIDRNetwork, folly::IPAddress> upserts;
+  folly::F14FastSet<folly::CIDRNetwork> withdrawals;
+  for (const auto& route : *delta.upserts()) {
+    const auto prefix = controllerRoutePrefix(*route.prefix());
+    const auto vtep = network::tryToIPAddress(*route.remoteVtep());
+    if (*route.nextHopVrfId() != fboss::kDefaultVrf || !vtep || !vtep->isV6() ||
+        vtep->isZero() || vtep->isMulticast() || vtep->isLoopback() ||
+        vtep->isLinkLocal() || vtep->isIPv4Mapped()) {
+      throw BgpError("Controller route requires an IPv6 VTEP in VRF 0");
+    }
+    if (!upserts.emplace(prefix, *vtep).second) {
+      throw BgpError("Duplicate Controller route upsert");
+    }
+  }
+  for (const auto& wire : *delta.withdrawals()) {
+    const auto prefix = controllerRoutePrefix(wire);
+    if (upserts.contains(prefix) || !withdrawals.insert(prefix).second) {
+      throw BgpError("Duplicate Controller route operation");
+    }
+  }
+  if (replaceExisting) {
+    if (!withdrawals.empty()) {
+      throw BgpError("A Controller route replacement carries only upserts");
+    }
+    const BgpPeerId peerId{
+        kVrfControllerPeerInfo.addr, kVrfControllerPeerInfo.routerId};
+    for (const auto& [prefix, entry] : vrf.ribEntries()) {
+      if (const auto path = entry.getRouteInfo(peerId, kDefaultPathID)) {
+        const auto desired = upserts.find(prefix);
+        if (desired == upserts.end()) {
+          withdrawals.insert(prefix);
+        } else if (desired->second == path->attrs->getNexthop()) {
+          upserts.erase(desired);
+        }
+      }
+    }
+  } else if (upserts.empty() && withdrawals.empty()) {
+    throw BgpError("Controller route delta is empty");
+  }
+
+  if (replay && !replaceExisting) {
+    for (const auto& [prefix, vtep] : upserts) {
+      const auto path =
+          findRouteFromSource(vrf, prefix, kVrfControllerPeerInfo);
+      if (!path || path->attrs->getNexthop() != vtep) {
+        throw BgpError(
+            "Controller route replay differs from the applied route");
+      }
+    }
+    for (const auto& prefix : withdrawals) {
+      if (findRouteFromSource(vrf, prefix, kVrfControllerPeerInfo)) {
+        throw BgpError("Controller route replay withdraws an applied route");
+      }
+    }
+    return;
+  }
+
+  folly::F14FastMap<folly::IPAddress, std::vector<folly::CIDRNetwork>> byVtep;
+  for (const auto& [prefix, vtep] : upserts) {
+    byVtep[vtep].push_back(prefix);
+  }
+  folly::F14FastMap<
+      std::shared_ptr<const BgpPath>,
+      std::vector<folly::CIDRNetwork>>
+      pathToPrefixes;
+  for (auto& [vtep, prefixes] : byVtep) {
+    auto path = std::make_shared<BgpPath>(BgpPathFields{});
+    path->setNexthop(vtep);
+    path->setLocalPref(kDefaultLocalPref);
+    path->publish();
+    pathToPrefixes.emplace(std::move(path), std::move(prefixes));
+  }
+
+  if (!withdrawals.empty()) {
+    deleteRoutesInVrf(vrfId, withdrawals, kVrfControllerPeerInfo);
+  }
+  if (!pathToPrefixes.empty()) {
+    addRoutesInVrf(vrfId, pathToPrefixes, kVrfControllerPeerInfo);
+  }
+  vrf.setControllerRouteVersion(version);
+
+  if (!pathToPrefixes.empty() && !vrf.ribEoRReceived() &&
+      !vrf.pendingInitialPathComputation()) {
+    vrf.setPendingInitialPathComputation(true);
     asyncScope_.add(co_withExecutor(
         &evb_,
         folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
@@ -2970,29 +3244,6 @@ void RibBase::addRoutesInVrf(
               RibInInitialPathComputation(vrfId, std::chrono::milliseconds(0)));
         })));
   }
-}
-
-void RibBase::deleteRoutesInVrf(
-    VrfId vrfId,
-    const folly::F14FastSet<folly::CIDRNetwork>& prefixes) {
-  auto& vrf = getVrfForRouteApi(vrfId, "delete");
-  PrefixPathIds pfxPathIds;
-  /*
-   * hasLocalRoute() only checks that the prefix has a RIB entry with a path
-   * from kV4LocalPeerInfo. It is not needed for correctness: withdrawing an
-   * absent path is a no-op in RibVrf::processSingleRibInUpdate(). It only
-   * skips the withdrawal processing, and the route churn count, for routes
-   * that were never added.
-   */
-  for (const auto& prefix : prefixes) {
-    if (hasLocalRoute(vrf, prefix)) {
-      pfxPathIds.emplace_back(prefix, kDefaultPathID);
-    }
-  }
-  if (pfxPathIds.empty()) {
-    return;
-  }
-  processRibInWithdrawal(vrf, kV4LocalPeerInfo, pfxPathIds);
 }
 
 std::shared_ptr<BgpPath> RibBase::getBgpPathFromPolicy(

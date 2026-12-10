@@ -18,9 +18,11 @@
 #include <gtest/gtest.h>
 
 #define RibBase_TEST_FRIENDS                                                   \
+  FRIEND_TEST(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges);    \
   FRIEND_TEST(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf);        \
-  FRIEND_TEST(RibFixture, FibInVrfSupportRunsInitialPathComputation);          \
+  FRIEND_TEST(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig);       \
   FRIEND_TEST(RibFixture, EorSentInitializationEvent);                         \
+  FRIEND_TEST(RibFixture, FibBatchCombineTest);                                \
   FRIEND_TEST(RibFixture, GetRibEntries);                                      \
   FRIEND_TEST(RibFixture, LocalRouteIgpCostSerialization);                     \
   FRIEND_TEST(                                                                 \
@@ -418,11 +420,317 @@ TEST_F(RibFixture, AddDeleteRoutesInVrf) {
   });
 }
 
-TEST_F(RibFixture, NonDefaultVrfIsNotProgrammedWithoutFibInVrf) {
+namespace {
+
+TControllerRouteDelta makeInitialControllerRouteDelta() {
+  TControllerRouteDelta delta;
+  delta.version() = 1;
+  auto& route = delta.upserts()->emplace_back();
+  route.prefix() = network::toIPPrefix("2001:db8:100::", 64);
+  route.remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::1"));
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+  return delta;
+}
+
+} // namespace
+
+TEST_F(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig) {
+  constexpr VrfId kTenantVrf{7};
+  constexpr VrfId kMissingVrf{8};
+  constexpr VrfId kOutsideVniRange{1 << 24};
+  const auto delta = makeInitialControllerRouteDelta();
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->createVrf(kTenantVrf);
+    const auto expectRejected = [&](VrfId vrfId) {
+      SCOPED_TRACE(vrfId);
+      EXPECT_THROW(
+          rib_->getControllerRoutes(vrfId),
+          facebook::bgp::thrift::BgpBaseError);
+      EXPECT_THROW(
+          rib_->applyControllerRouteDelta(vrfId, delta),
+          facebook::bgp::thrift::BgpBaseError);
+    };
+
+    for (const auto vrfId :
+         {fboss::kDefaultVrf,
+          fboss::kQuarantineVrfId,
+          kMissingVrf,
+          kOutsideVniRange}) {
+      expectRejected(vrfId);
+    }
+
+    ON_CALL(*fib_, checkControllerVxlanConfig())
+        .WillByDefault(
+            testing::Return(
+                std::optional<std::string>{
+                    "Controller VXLAN routes require the FBOSS FIB adapter"}));
+    expectRejected(kTenantVrf);
+
+    ON_CALL(*fib_, checkControllerVxlanConfig())
+        .WillByDefault(testing::Return(std::optional<std::string>{}));
+    rib_->bgpInVrfSupported_ = true;
+    expectRejected(kTenantVrf);
+  });
+}
+
+TEST_F(RibFixture, InvalidControllerDeltasPreserveRibStateAndVersion) {
+  constexpr VrfId kTenantVrf{7};
+  const auto initial = makeInitialControllerRouteDelta();
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->createVrf(kTenantVrf);
+    rib_->applyControllerRouteDelta(kTenantVrf, initial);
+    const auto expected = rib_->getControllerRoutes(kTenantVrf);
+    auto next = initial;
+    next.version() = 2;
+    next.previousVersion() = 1;
+
+    const auto expectRejected = [&](const TControllerRouteDelta& delta) {
+      EXPECT_THROW(
+          rib_->applyControllerRouteDelta(kTenantVrf, delta),
+          facebook::bgp::thrift::BgpBaseError);
+      EXPECT_EQ(expected, rib_->getControllerRoutes(kTenantVrf));
+    };
+
+    for (const auto& [address, length] :
+         {std::pair{"2001:db8:100::1", 64},
+          std::pair{"192.0.2.0", 24},
+          std::pair{"::ffff:192.0.2.0", 120}}) {
+      SCOPED_TRACE(address);
+      auto delta = next;
+      auto& prefix = *delta.upserts()->front().prefix();
+      prefix.prefixAddress() =
+          network::toBinaryAddress(folly::IPAddress(address));
+      prefix.prefixLength() = length;
+      expectRejected(delta);
+    }
+
+    for (const auto* address :
+         {"::", "ff00::1", "::1", "fe80::1", "192.0.2.1", "::ffff:192.0.2.1"}) {
+      SCOPED_TRACE(address);
+      auto delta = next;
+      delta.upserts()->front().remoteVtep() =
+          network::toBinaryAddress(folly::IPAddress(address));
+      expectRejected(delta);
+    }
+
+    auto wrongNextHopVrf = next;
+    wrongNextHopVrf.upserts()->front().nextHopVrfId() = kTenantVrf;
+    expectRejected(wrongNextHopVrf);
+
+    auto duplicateUpsert = next;
+    duplicateUpsert.upserts()->push_back(next.upserts()->front());
+    expectRejected(duplicateUpsert);
+
+    auto overlap = next;
+    overlap.withdrawals()->push_back(*next.upserts()->front().prefix());
+    expectRejected(overlap);
+
+    auto duplicateWithdrawal = overlap;
+    duplicateWithdrawal.upserts()->clear();
+    duplicateWithdrawal.withdrawals()->push_back(
+        overlap.withdrawals()->front());
+    expectRejected(duplicateWithdrawal);
+
+    auto empty = next;
+    empty.upserts()->clear();
+    expectRejected(empty);
+
+    auto wrongPreviousVersion = next;
+    wrongPreviousVersion.previousVersion() = 0;
+    expectRejected(wrongPreviousVersion);
+
+    auto invalidVersion = next;
+    invalidVersion.version() = 0;
+    expectRejected(invalidVersion);
+    invalidVersion.version() = -1;
+    expectRejected(invalidVersion);
+
+    auto conflictingReplay = initial;
+    conflictingReplay.upserts()->front().remoteVtep() =
+        network::toBinaryAddress(folly::IPAddress("2001:db8:200::2"));
+    expectRejected(conflictingReplay);
+  });
+}
+
+TEST_F(RibFixture, ControllerDeltaReplayAndWithdrawalPreserveLocalSource) {
+  constexpr VrfId kTenantVrf{7};
+  const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
+  const BgpPeerId localPeer{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId};
+  const BgpPeerId controllerPeer{
+      kVrfControllerPeerInfo.addr, kVrfControllerPeerInfo.routerId};
+  const folly::IPAddress localNexthop("2001:db8:300::1");
+  auto localAttrs = std::make_shared<BgpPath>(BgpPathFields{});
+  localAttrs->setNexthop(localNexthop);
+  localAttrs->setLocalPref(kDefaultLocalPref);
+  localAttrs->publish();
+
+  TControllerVxlanRoute route;
+  route.prefix() = network::toIPPrefix(prefix);
+  route.remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::1"));
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+
+  TControllerRouteDelta add;
+  add.version() = 1;
+  add.upserts()->push_back(route);
+
+  auto defaultFib = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  ASSERT_TRUE(std::move(defaultFib).wait(std::chrono::seconds(10)).isReady());
+  auto tenantFib = fib_->getFibProgramFuture();
+  EXPECT_CALL(*fib_, updateUnicastRoute_(prefix, _, _, _, false, _));
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    auto& vrf = rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(kTenantVrf, {{localAttrs, {prefix}}});
+
+    auto invalid = add;
+    invalid.upserts()->push_back(route);
+    EXPECT_THROW(
+        rib_->applyControllerRouteDelta(kTenantVrf, invalid),
+        facebook::bgp::thrift::BgpBaseError);
+    EXPECT_FALSE(rib_->getControllerRoutes(kTenantVrf).version());
+
+    rib_->applyControllerRouteDelta(kTenantVrf, add);
+    EXPECT_TRUE(vrf.pendingInitialPathComputation() || vrf.ribEoRReceived());
+    rib_->applyControllerRouteDelta(kTenantVrf, add);
+    const auto state = rib_->getControllerRoutes(kTenantVrf);
+    EXPECT_EQ(1, state.version().value_or(-1));
+    EXPECT_EQ(std::vector{route}, *state.routes());
+    const auto& entry = vrf.ribEntries().at(prefix);
+    ASSERT_NE(nullptr, entry.getRouteInfo(localPeer, kDefaultPathID));
+    ASSERT_NE(nullptr, entry.getRouteInfo(controllerPeer, kDefaultPathID));
+    EXPECT_EQ(0, rib_->findVrf(fboss::kDefaultVrf)->ribEntries().count(prefix));
+  });
+
+  ASSERT_TRUE(std::move(tenantFib).wait(std::chrono::seconds(10)).isReady());
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    const auto& entry = rib_->findVrf(kTenantVrf)->ribEntries().at(prefix);
+    EXPECT_EQ(
+        entry.getRouteInfo(localPeer, kDefaultPathID), entry.getBestPath());
+    const auto& nexthops = entry.getMultipathWeightedNexthops();
+    ASSERT_NE(nullptr, nexthops);
+    EXPECT_EQ(1, nexthops->size());
+    EXPECT_TRUE(nexthops->contains(localNexthop));
+
+    TControllerRouteDelta withdraw;
+    withdraw.version() = 2;
+    withdraw.previousVersion() = 0;
+    withdraw.withdrawals()->push_back(*route.prefix());
+    EXPECT_THROW(
+        rib_->applyControllerRouteDelta(kTenantVrf, withdraw),
+        facebook::bgp::thrift::BgpBaseError);
+    withdraw.previousVersion().reset();
+    rib_->applyControllerRouteDelta(kTenantVrf, withdraw);
+    rib_->applyControllerRouteDelta(kTenantVrf, withdraw);
+
+    const auto local = entry.getRouteInfo(localPeer, kDefaultPathID);
+    ASSERT_NE(nullptr, local);
+    EXPECT_EQ(*localAttrs, *local->attrs);
+    EXPECT_EQ(nullptr, entry.getRouteInfo(controllerPeer, kDefaultPathID));
+    const auto state = rib_->getControllerRoutes(kTenantVrf);
+    EXPECT_TRUE(state.routes()->empty());
+    EXPECT_FALSE(*state.withdrawalsPending());
+  });
+}
+
+TEST_F(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges) {
+  constexpr VrfId kTenantVrf{7};
+  const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
+  TControllerVxlanRoute route;
+  route.prefix() = network::toIPPrefix(prefix);
+  route.remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::1"));
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+
+  /*
+   * Deliver each acknowledgement on the RIB event base before MockFib
+   * signals that programming is complete.
+   */
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    fib_->setFibProgrammedMessageHandler([this](const auto& message) {
+      rib_->handleFibProgrammedMessage(message);
+    });
+  });
+  auto defaultFib = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  std::move(defaultFib).get();
+  EXPECT_CALL(
+      *fib_,
+      updateControllerVxlanRoute(
+          prefix, _, _, fboss::kDefaultVrf, kTenantVrf, _));
+  auto tenantFib = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->createVrf(kTenantVrf);
+    TControllerRouteDelta add;
+    add.version() = 1;
+    add.upserts()->push_back(route);
+    rib_->applyControllerRouteDelta(kTenantVrf, add);
+  });
+  std::move(tenantFib).get();
+
+  std::optional<Fib::FibProgrammedMessage> withdrawalAck;
+  auto withdrawFib = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    fib_->setFibProgrammedMessageHandler(
+        [&](const auto& message) { withdrawalAck.emplace(message); });
+    TControllerRouteDelta withdraw;
+    withdraw.version() = 2;
+    withdraw.withdrawals()->push_back(*route.prefix());
+    rib_->applyControllerRouteDelta(kTenantVrf, withdraw);
+    const auto state = rib_->getControllerRoutes(kTenantVrf);
+    EXPECT_TRUE(state.routes()->empty());
+    EXPECT_TRUE(*state.withdrawalsPending());
+    EXPECT_THROW(
+        rib_->deleteVrf(kTenantVrf), facebook::bgp::thrift::BgpBaseError);
+    rib_->prepareFibProgramming(kTenantVrf, false /* fullSync */);
+  });
+  std::move(withdrawFib).get();
+
+  auto deletion = folly::coro::co_withExecutor(
+                      &rib_->getEventBase(), rib_->co_deleteVrf(kTenantVrf))
+                      .start();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    EXPECT_FALSE(deletion.isReady());
+    EXPECT_TRUE(rib_->vrfDeleteWaiters_.contains(kTenantVrf));
+    fib_->setFibProgrammedMessageHandler([this](const auto& message) {
+      rib_->handleFibProgrammedMessage(message);
+    });
+    ASSERT_TRUE(withdrawalAck.has_value());
+    rib_->handleFibProgrammedMessage(*withdrawalAck);
+  });
+  EXPECT_NO_THROW(std::move(deletion).get());
+  rib_->getEventBase().runInEventBaseThreadAndWait(
+      [&] { EXPECT_EQ(nullptr, rib_->findVrf(kTenantVrf)); });
+}
+
+TEST_F(RibFixture, ControllerRouteReplacementClearsStaleRoutes) {
+  constexpr VrfId kTenantVrf{7};
+  const auto initial = makeInitialControllerRouteDelta();
+  auto replacement = initial;
+  replacement.version() = 2;
+  replacement.replaceExisting() = true;
+  replacement.upserts()->front().prefix() =
+      network::toIPPrefix("2001:db8:101::", 64);
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->createVrf(kTenantVrf);
+    rib_->applyControllerRouteDelta(kTenantVrf, initial);
+    rib_->applyControllerRouteDelta(kTenantVrf, replacement);
+    rib_->applyControllerRouteDelta(kTenantVrf, replacement);
+    const auto state = rib_->getControllerRoutes(kTenantVrf);
+    EXPECT_EQ(*replacement.upserts(), *state.routes());
+    EXPECT_EQ(2, state.version().value_or(-1));
+  });
+}
+
+TEST_F(RibFixture, LocalRoutesDoNotStartTenantFibSync) {
   constexpr VrfId kTenantVrf{7};
   auto fibFuture = fib_->getFibProgramFuture();
   rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
-    ASSERT_FALSE(rib_->isFibInVrfSupported());
     auto& vrf = rib_->createVrf(kTenantVrf);
     rib_->addRoutesInVrf(kTenantVrf, {{attr_, {kV4Prefix1}}});
     EXPECT_FALSE(vrf.ribEoRReceived());
@@ -432,19 +740,30 @@ TEST_F(RibFixture, NonDefaultVrfIsNotProgrammedWithoutFibInVrf) {
   EXPECT_FALSE(fibFuture.isReady());
 }
 
-TEST_F(RibFixture, FibInVrfSupportRunsInitialPathComputation) {
+TEST_F(RibFixture, FbossTenantFibSyncWaitsForDefaultVrf) {
   constexpr VrfId kTenantVrf{7};
-  auto fibFuture = fib_->getFibProgramFuture();
-  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
-    rib_->fibInVrfSupported_ = true;
-    auto& vrf = rib_->createVrf(kTenantVrf);
-    rib_->addRoutesInVrf(kTenantVrf, {{attr_, {kV4Prefix1}}});
-    EXPECT_FALSE(vrf.ribEoRReceived());
-  });
+  auto tenantSync = std::make_shared<folly::Promise<folly::Unit>>();
+  auto tenantSyncFuture = tenantSync->getFuture();
+  {
+    testing::InSequence sequence;
+    EXPECT_CALL(*fib_, program_(true));
+    EXPECT_CALL(*fib_, updateUnicastRoute_(kV4Prefix1, _, _, _, _, _));
+    EXPECT_CALL(*fib_, program_(true)).WillOnce([tenantSync](bool) {
+      tenantSync->setValue(folly::unit);
+    });
+  }
 
-  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
-  rib_->getEventBase().runInEventBaseThreadAndWait(
-      [&]() { EXPECT_TRUE(rib_->findVrf(kTenantVrf)->ribEoRReceived()); });
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    ON_CALL(*fib_, requiresDefaultVrfSync())
+        .WillByDefault(testing::Return(true));
+    rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(kTenantVrf, {{attr_, {kV4Prefix1}}});
+    rib_->prepareFibProgramming(kTenantVrf, true /* fullSync */);
+  });
+  sendInitialPathComputation();
+
+  EXPECT_TRUE(
+      std::move(tenantSyncFuture).wait(std::chrono::seconds(10)).isReady());
 }
 
 TEST_F(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf) {
@@ -905,14 +1224,18 @@ TEST_F(RibFixture, FibBatchCombineTest) {
   sendInitialPathComputation();
   fibFuture.wait();
 
-  rib_->setFibBatchTime(kBatchTime);
-
-  // send prefixes to Rib
   fibFuture = fib_->getFibProgramFuture();
-  sendAnnouncement(prefixBatch1, iBgpPeer_, attr_);
-  sendAnnouncement(prefixBatch2, iBgpPeer_, attr_);
-  sendAnnouncement(prefixBatch1, iBgpPeer_, attr_);
-  sendAnnouncement(prefixBatch2, iBgpPeer_, attr_);
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    rib_->setFibBatchTime(kBatchTime);
+    const auto announce = [&](const PrefixPathIds& batch) {
+      rib_->processRibInAnnouncement(
+          rib_->defaultVrf_, iBgpPeer_, attr_, batch);
+    };
+    announce(prefixBatch1);
+    announce(prefixBatch2);
+    announce(prefixBatch1);
+    announce(prefixBatch2);
+  });
   fibFuture.wait();
 }
 
@@ -10161,6 +10484,30 @@ int64_t inactivePathCount();
 int64_t timeseriesCount(const std::string& name);
 } // namespace
 
+TEST_F(RibNexthopTrackingFixture, ControllerVtepDoesNotGateDefaultFibSync) {
+  constexpr VrfId kTenantVrf{7};
+  const folly::IPAddress vtep("2001:db8:200::1");
+  TControllerVxlanRoute route;
+  route.prefix() =
+      network::toIPPrefix(folly::IPAddress::createNetwork("2001:db8:100::/64"));
+  route.remoteVtep() = network::toBinaryAddress(vtep);
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+  TControllerRouteDelta delta;
+  delta.version() = 1;
+  delta.upserts()->push_back(route);
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    rib_->createVrf(kTenantVrf);
+    rib_->applyControllerRouteDelta(kTenantVrf, delta);
+  });
+  EXPECT_FALSE(rib_->getNexthopInfoForNexthop(vtep));
+
+  auto fibFuture = fib_->getFibProgramFuture();
+  sendInitialPathComputation(std::chrono::seconds(30));
+  EXPECT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+  EXPECT_TRUE(isRibEoRReceived());
+}
+
 TEST_F(RibNexthopTrackingFixture, RibInAnnouncementWithNexthopTracking) {
   auto tcData = fb303::ThreadCachedServiceData::get();
   RibStats::initCounters();
@@ -12483,6 +12830,9 @@ TEST_F(RibFixture, FsdbSyncerStartsOnlyAfterInitialFullRibComputation) {
   setUpFsdb();
 
   completeFibProgrammingPass(/*fullSync=*/false);
+  EXPECT_FALSE(isFsdbSyncerStarted());
+
+  completeFibProgrammingPass(/*fullSync=*/true, /*vrfId=*/7);
   EXPECT_FALSE(isFsdbSyncerStarted());
 
   completeFibProgrammingPass(/*fullSync=*/true);

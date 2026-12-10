@@ -291,7 +291,12 @@ std::optional<FibOutRoute> MockFib::updateUnicastRoute(
 folly::coro::Task<void> MockFib::program(bool isSync, VrfId vrfId) {
   program_(isSync);
   fullSynced_ |= isSync;
-  toRibQ_.push(FibProgrammedMessage(vrfId, waitForAck_, isSync));
+  FibProgrammedMessage message(vrfId, waitForAck_, isSync);
+  if (fibProgrammedMessageHandler_) {
+    fibProgrammedMessageHandler_(message);
+  } else {
+    toRibQ_.push(std::move(message));
+  }
   waitForAck_.clear();
   // notify that program() has finished to MockRib
   fulfillFibProgramPromise();
@@ -909,9 +914,9 @@ void RibFixture::setUpFsdb() {
   });
 }
 
-void RibFixture::completeFibProgrammingPass(bool fullSync) {
-  rib_->evb_.runInEventBaseThreadAndWait([this, fullSync]() {
-    rib_->onPrepareFibProgrammingComplete(fboss::kDefaultVrf, fullSync);
+void RibFixture::completeFibProgrammingPass(bool fullSync, VrfId vrfId) {
+  rib_->evb_.runInEventBaseThreadAndWait([this, fullSync, vrfId]() {
+    rib_->onPrepareFibProgrammingComplete(vrfId, fullSync);
   });
 }
 

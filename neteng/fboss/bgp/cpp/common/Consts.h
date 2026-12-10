@@ -67,6 +67,13 @@ inline const auto kV4LocalPeerInfo = TinyPeerInfo(
     false // isRrClient
 );
 
+inline const auto kVrfControllerPeerInfo = TinyPeerInfo(
+    kLocalRoutePeerAddr,
+    kLocalRoutePeerAsn,
+    /*routerId=*/1,
+    BgpSessionType::IBGP,
+    /*isRrClient=*/false);
+
 /*
  * Interval at which ShadowRib updates are advertised
  * Keeping same as RIB bestpath selection time

@@ -296,22 +296,65 @@ folly::coro::Task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
 
   XLOGF(INFO, "[Thrift Request] deleting VRF context for {}", vrfId);
 
-  /*
-   * The step has no timeout and does not observe cancellation, so the reply is
-   * sent only after the RIB context is absent.
-   */
+  // Let the RIB finish the delete after outstanding FIB withdrawals drain.
   co_await folly::coro::co_withExecutor(
-      &rib_.getEventBase(),
-      folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
-        rib_.deleteVrf(VrfId(vrfId));
-        co_return;
-      }));
+      &rib_.getEventBase(), rib_.co_deleteVrf(VrfId(vrfId)));
 
   /*
    * No PeerManagerVrf is removed, because createVrf creates none. Remove it
    * here when BGP-in-VRF support is needed.
    */
   XLOGF(INFO, "Successfully deleted RibVrf context for VRF: {}", vrfId);
+}
+
+folly::coro::Task<std::unique_ptr<TControllerRouteState>>
+BgpServiceBase::co_getControllerRoutes(int32_t vrfId) {
+  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "request protection is active"));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+  if (auto rejection = checkVrfRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
+  }
+  co_return co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke(
+          [this, vrfId]()
+              -> folly::coro::Task<std::unique_ptr<TControllerRouteState>> {
+            co_return std::make_unique<TControllerRouteState>(
+                rib_.getControllerRoutes(vrfId));
+          }));
+}
+
+folly::coro::Task<void> BgpServiceBase::co_applyControllerRouteDelta(
+    int32_t vrfId,
+    std::unique_ptr<TControllerRouteDelta> delta) {
+  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "request protection is active"));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+  if (auto rejection = checkVrfRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
+  }
+  if (!delta) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "missing Controller route delta"));
+  }
+  co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke(
+          [this, vrfId, delta = std::move(delta)]() -> folly::coro::Task<void> {
+            rib_.applyControllerRouteDelta(vrfId, *delta);
+            co_return;
+          }));
 }
 
 // fboss config bgp (display running config)

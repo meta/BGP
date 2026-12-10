@@ -53,7 +53,8 @@
   FRIEND_TEST(BgpCreateVrfRpcTest, RejectsOnExit);                             \
   FRIEND_TEST(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak); \
   FRIEND_TEST(BgpDeleteVrfRpcTest, RejectsOnExit);                             \
-  FRIEND_TEST(BgpDeleteVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak);
+  FRIEND_TEST(BgpDeleteVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak); \
+  FRIEND_TEST(BgpControllerRouteRpcTest, RequestProtectionRejectsBothRpcs);
 
 #define PeerManager_TEST_FRIENDS                  \
   friend class BgpServiceDCPeerPolicyTestFixture; \
@@ -62,6 +63,7 @@
 #define AdjRib_TEST_FRIENDS \
   friend class BgpServiceDCQueuedPeerPolicyTestFixture;
 
+#include "common/network/AddressUtil.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceBase.h"
 #include "neteng/fboss/bgp/cpp/BgpServiceDC.h"
 #include "neteng/fboss/bgp/cpp/adjrib/AdjRib.h"
@@ -929,18 +931,17 @@ TEST_F(BgpDeleteVrfRpcTest, RibInUseRejectionKeepsTheRibContext) {
   client_->sync_createVrf(kCreationVrfId);
   const auto before = getContexts(kCreationVrfId).rib;
   ASSERT_NE(nullptr, before);
-  rib_->getEventBase().runInEventBaseThreadAndWait(
-      [&] { before->ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1)); });
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    auto attrs = std::make_shared<BgpPath>(BgpPathFields{});
+    attrs->setNexthop(kLocalAddr1);
+    attrs->setLocalPref(kDefaultLocalPref);
+    attrs->publish();
+    rib_->addRoutesInVrf(kCreationVrfId, {{attrs, {kV4Prefix1}}});
+  });
 
   EXPECT_THROW(client_->sync_deleteVrf(kCreationVrfId), thrift::BgpBaseError);
   EXPECT_EQ(before, getContexts(kCreationVrfId).rib);
   EXPECT_EQ(0, service_->numRequestsInExecution());
-
-  /* A repeated request removes the context once it is empty. */
-  rib_->getEventBase().runInEventBaseThreadAndWait(
-      [&] { before->ribEntries().clear(); });
-  client_->sync_deleteVrf(kCreationVrfId);
-  EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
 }
 
 TEST_F(BgpDeleteVrfRpcTest, CancelledRequestStillDeletesTheRibContext) {
@@ -952,6 +953,97 @@ TEST_F(BgpDeleteVrfRpcTest, CancelledRequestStillDeletesTheRibContext) {
           cancellation.getToken(), service_->co_deleteVrf(kCreationVrfId)));
   EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
   EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+class BgpControllerRouteRpcTest : public BgpCreateVrfRpcTest {
+ protected:
+  static TControllerRouteDelta makeDelta() {
+    TControllerRouteDelta delta;
+    delta.version() = 1;
+    auto& route = delta.upserts()->emplace_back();
+    route.prefix() = network::toIPPrefix("2001:db8:100::", 64);
+    route.remoteVtep() =
+        network::toBinaryAddress(folly::IPAddress("2001:db8:200::1"));
+    route.nextHopVrfId() = fboss::kDefaultVrf;
+    return delta;
+  }
+};
+
+TEST_F(BgpControllerRouteRpcTest, AppliesDeltaAndReadsItBackOverThrift) {
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
+  client_->sync_createVrf(kCreationVrfId);
+  SCOPE_EXIT {
+    folly::coro::blockingWait(rib_->getRibAsyncScope().cancelAndJoinAsync());
+  };
+
+  TControllerRouteState state;
+  client_->sync_getControllerRoutes(state, kCreationVrfId);
+  EXPECT_FALSE(state.version().has_value());
+  EXPECT_TRUE(state.routes()->empty());
+
+  const auto delta = makeDelta();
+  client_->sync_applyControllerRouteDelta(kCreationVrfId, delta);
+  client_->sync_getControllerRoutes(state, kCreationVrfId);
+  EXPECT_EQ(1, state.version().value_or(-1));
+  EXPECT_EQ(*delta.upserts(), *state.routes());
+  EXPECT_FALSE(*state.withdrawalsPending());
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpControllerRouteRpcTest, RejectsInvalidVrfAndMissingDelta) {
+  constexpr int32_t kInvalidVrfId = -1;
+  TControllerRouteState state;
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, kInvalidVrfId),
+      thrift::BgpBaseError);
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(kInvalidVrfId, makeDelta()),
+      thrift::BgpBaseError);
+  EXPECT_THROW(
+      folly::coro::blockingWait(
+          service_->co_applyControllerRouteDelta(kCreationVrfId, nullptr)),
+      thrift::BgpBaseError);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpControllerRouteRpcTest, RibRejectionsReturnDeclaredThriftError) {
+  TControllerRouteState state;
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, kCreationVrfId),
+      thrift::BgpBaseError);
+
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
+  client_->sync_createVrf(kCreationVrfId);
+
+  auto delta = makeDelta();
+  delta.previousVersion() = 0;
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(kCreationVrfId, delta),
+      thrift::BgpBaseError);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpControllerRouteRpcTest, RequestProtectionRejectsBothRpcs) {
+  service_->setThriftProtection(true);
+  service_->allowedWindow_ = 0;
+  service_->setRejectRequestWindow(0);
+  service_->incrRequestsInExecution();
+  SCOPE_EXIT {
+    service_->decrRequestsInExecution();
+  };
+  counters_->publishStats();
+  const auto rejects = counters_->getCounter(BgpStats::kThriftReject);
+
+  TControllerRouteState state;
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, kCreationVrfId),
+      thrift::BgpBaseError);
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(kCreationVrfId, makeDelta()),
+      thrift::BgpBaseError);
+  counters_->publishStats();
+  EXPECT_EQ(rejects + 2, counters_->getCounter(BgpStats::kThriftReject));
+  EXPECT_EQ(1, service_->numRequestsInExecution());
 }
 
 // Test ConfigManager::addPeersToConfig adds peer to config

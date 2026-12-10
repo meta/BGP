@@ -210,6 +210,14 @@ class RibVrf final {
     pendingInitialPathComputation_ = pending;
   }
 
+  std::optional<int64_t> controllerRouteVersion() const noexcept {
+    return controllerRouteVersion_;
+  }
+
+  void setControllerRouteVersion(int64_t version) noexcept {
+    controllerRouteVersion_ = version;
+  }
+
   uint64_t ribVersion() const noexcept {
     return ribVersion_;
   }
@@ -391,6 +399,7 @@ class RibVrf final {
    * increment on the hot path.
    */
   uint64_t ribVersion_{0};
+  std::optional<int64_t> controllerRouteVersion_;
 };
 
 /*

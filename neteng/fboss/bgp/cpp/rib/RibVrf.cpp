@@ -318,6 +318,8 @@ RibVrf::AggregateRoutes RibVrf::aggregateRoute(
 }
 
 size_t RibVrf::populateFibBatch(Fib* FOLLY_NONNULL fib) {
+  const bool ordinaryRoutesSupported =
+      vrfId_ == fboss::kDefaultVrf || owner_.isBgpInVrfSupported();
   size_t toFibTotal = 0;
   auto iter = fibBatchList_.begin();
   auto endIter = fibBatchList_.end();
@@ -339,22 +341,34 @@ size_t RibVrf::populateFibBatch(Fib* FOLLY_NONNULL fib) {
 
         routeType = *RibBase::bestpathSource(bestPath.get());
       }
-      const auto& installToFib = entry.getInstallToFib();
+      const bool isControllerRoute =
+          bestPath && bestPath->peer == kVrfControllerPeerInfo;
+      const bool installToFib = entry.getInstallToFib();
       ++iter;
 
-      auto fibOutRoute = fib->updateUnicastRouteWithBackup(
-          prefix,
-          (bestPath) ? bestPath->attrs : nullptr,
-          weightedNexthops,
-          isLocalRouteBest,
-          installToFib,
-          owner_.nexthopInfoMap_,
-          std::nullopt, /* classId */
-          nexthopTopoInfoMap,
-          routeType,
-          bestPath ? bestPath->attrs->getBackupAddr()
-                   : std::optional<folly::IPAddress>{},
-          owner_.isFibOutTrackingEnabled());
+      const bool trackFibOut = owner_.isFibOutTrackingEnabled();
+      auto fibOutRoute = isControllerRoute && installToFib &&
+              weightedNexthops && !weightedNexthops->empty()
+          ? fib->updateControllerVxlanRoute(
+                prefix,
+                bestPath->attrs,
+                weightedNexthops,
+                fboss::kDefaultVrf,
+                vrfId_,
+                trackFibOut)
+          : fib->updateUnicastRouteWithBackup(
+                prefix,
+                bestPath ? bestPath->attrs : nullptr,
+                weightedNexthops,
+                isLocalRouteBest,
+                installToFib && ordinaryRoutesSupported && !isControllerRoute,
+                owner_.nexthopInfoMap_,
+                std::nullopt, /* classId */
+                nexthopTopoInfoMap,
+                routeType,
+                bestPath ? bestPath->attrs->getBackupAddr()
+                         : std::optional<folly::IPAddress>{},
+                trackFibOut);
       if (fibOutRoute) {
         replaceFibOut(
             entry,

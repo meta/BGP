@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+#include <fb303/ThreadCachedServiceData.h>
 #include <folly/logging/xlog.h>
 
 #include <folly/coro/BlockingWait.h>
+#include <gflags/gflags.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -30,21 +32,25 @@
   FRIEND_TEST(FibFixture, updateUnicastRouteWithBackup);             \
   FRIEND_TEST(FibFixture, TestStopFib);
 
-#define FibFboss_TEST_FRIENDS                    \
-  friend class FibFbossUtilFixture;              \
-  FRIEND_TEST(FibFbossUtilFixture, syncFib);     \
-  FRIEND_TEST(FibFbossUtilFixture, addDel);      \
-  FRIEND_TEST(FibFbossUtilFixture, addFail);     \
-  FRIEND_TEST(FibFbossUtilFixture, delFail);     \
-  FRIEND_TEST(FibFbossUtilFixture, syncFibFail); \
-  FRIEND_TEST(FibFbossUtilFixture, keepaliveFail);
+#define FibFboss_TEST_FRIENDS                      \
+  friend class FibFbossUtilFixture;                \
+  FRIEND_TEST(FibFbossUtilFixture, syncFib);       \
+  FRIEND_TEST(FibFbossUtilFixture, addDel);        \
+  FRIEND_TEST(FibFbossUtilFixture, addFail);       \
+  FRIEND_TEST(FibFbossUtilFixture, delFail);       \
+  FRIEND_TEST(FibFbossUtilFixture, syncFibFail);   \
+  FRIEND_TEST(FibFbossUtilFixture, keepaliveFail); \
+  FRIEND_TEST(FibFbossManualKeepAliveFixture, ResyncsAfterHoldDown);
 
 #include "common/network/AddressUtil.h"
 #include "folly/coro/GmockHelpers.h"
 #include "neteng/fboss/bgp/cpp/lib/coro/MPMCQueue.h"
+#include "neteng/fboss/bgp/cpp/stats/StatsBase.h"
 #include "neteng/fboss/bgp/cpp/tests/FibFbossUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/MockFibFbossLegacy.h"
 #include "neteng/fboss/bgp/cpp/tests/Utils.h"
+
+DECLARE_string(controller_vxlan_overlay_dst_mac);
 
 using namespace facebook;
 using namespace facebook::bgp;
@@ -679,11 +685,80 @@ TEST(FibFbossTest, toString) {
 
 namespace facebook::bgp {
 
+class FibFbossManualKeepAliveFixture : public FibFbossUtilFixture {
+ public:
+  void SetUp() override {
+    asyncScope_.requestCancellation();
+    FibFbossUtilFixture::SetUp();
+  }
+};
+
+TEST_F(FibFbossManualKeepAliveFixture, ResyncsAfterHoldDown) {
+  constexpr VrfId kTenantVrf{42};
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, kTenantVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+  folly::coro::blockingWait(fib_->program(/*isSync=*/true));
+  folly::coro::blockingWait(fib_->program(/*isSync=*/true, kTenantVrf));
+  ASSERT_TRUE(fib_->isFullSynced());
+  ASSERT_TRUE(fib_->isFullSyncedForVrf(kTenantVrf));
+  const auto* stats = fb303::ThreadCachedServiceData::get();
+  ASSERT_EQ(1, stats->getCounter(FibStats::kFibSyncStatus));
+  ASSERT_EQ(2, fibMsgQ_.size());
+  EXPECT_TRUE(
+      std::holds_alternative<Fib::FibProgrammedMessage>(
+          folly::coro::blockingWait(fibMsgQ_.pop())));
+  EXPECT_TRUE(
+      std::holds_alternative<Fib::FibProgrammedMessage>(
+          folly::coro::blockingWait(fibMsgQ_.pop())));
+
+  fib_->updateUnicastRoute(
+      folly::IPAddress::createNetwork("2001:db8:100::/64"),
+      nullptr,
+      nullptr,
+      /*isLocalRouteBest=*/false,
+      /*installToFib=*/true,
+      nexthopInfoMap_);
+  EXPECT_CALL(
+      *agentServiceHandler_, co_deleteUnicastRoutesInVrf(_, _, kTenantVrf))
+      .Times(0);
+
+  const auto restartedAliveSince = kAliveSince_ + 1;
+  EXPECT_CALL(*agentServiceHandler_, co_aliveSince())
+      .Times(2)
+      .WillRepeatedly(CoReturn(restartedAliveSince));
+  EXPECT_CALL(*agentServiceHandler_, co_getSwitchRunState())
+      .Times(2)
+      .WillRepeatedly(CoReturn(fboss::SwitchRunState::CONFIGURED));
+  EXPECT_CALL(
+      *static_cast<MockHoldDownState*>(fib_->holdDownState_.get()),
+      clearHoldDownState())
+      .WillOnce(testing::Return(false))
+      .WillOnce(testing::Return(true));
+
+  folly::coro::blockingWait(fib_->keepAlive());
+  EXPECT_FALSE(fib_->isFullSynced());
+  EXPECT_EQ(0, stats->getCounter(FibStats::kFibSyncStatus));
+  EXPECT_FALSE(fib_->isFullSyncedForVrf(kTenantVrf));
+  EXPECT_EQ(0, fibMsgQ_.size());
+
+  folly::coro::blockingWait(fib_->program(/*isSync=*/false, kTenantVrf));
+  folly::coro::blockingWait(fib_->program(/*isSync=*/true, kTenantVrf));
+  EXPECT_EQ(0, fibMsgQ_.size());
+
+  folly::coro::blockingWait(fib_->keepAlive());
+  ASSERT_EQ(1, fibMsgQ_.size());
+  EXPECT_TRUE(
+      std::holds_alternative<Fib::FibSyncReq>(
+          folly::coro::blockingWait(fibMsgQ_.pop())));
+}
+
 /**
  * @test Test case for syncFib method.
  */
 TEST_F(FibFbossUtilFixture, syncFib) {
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(testing::Return(returnSyncFibResp()));
 
   EXPECT_CALL(*agentServiceHandler_, co_aliveSince())
@@ -702,11 +777,124 @@ TEST_F(FibFbossUtilFixture, syncFib) {
   folly::coro::blockingWait(fib_->program(true));
 }
 
+TEST_F(FibFbossUtilFixture, ControllerVxlanProgramsAndWithdrawsInTenantVrf) {
+  constexpr VrfId kTenantVrf{42};
+  constexpr VrfId kResolutionVrf{0};
+  constexpr uint32_t kFirstWeight = 3;
+  constexpr uint32_t kSecondWeight = 1;
+  const folly::CIDRNetwork prefix{folly::IPAddress("2001:db8:100::"), 64};
+  const folly::IPAddress vtep("2001:db8:200::1");
+  const folly::IPAddress secondVtep("2001:db8:200::2");
+  const std::string overlayMac = "02:00:00:00:00:01";
+  gflags::FlagSaver flags;
+  FLAGS_controller_vxlan_overlay_dst_mac = overlayMac;
+
+  fboss::NextHopThrift expectedHop;
+  expectedHop.address() = network::toBinaryAddress(vtep);
+  expectedHop.weight() = kFirstWeight;
+  expectedHop.vrf() = kResolutionVrf;
+  expectedHop.tunnelType() = fboss::TunnelType::VXLAN;
+  expectedHop.tunnelVni() = kTenantVrf;
+  expectedHop.overlayDstMac() = overlayMac;
+  auto secondHop = expectedHop;
+  secondHop.address() = network::toBinaryAddress(secondVtep);
+  secondHop.weight() = kSecondWeight;
+  fboss::UnicastRoute expectedRoute;
+  expectedRoute.dest()->ip() = network::toBinaryAddress(prefix.first);
+  expectedRoute.dest()->prefixLength() = prefix.second;
+  expectedRoute.adminDistance() = fboss::AdminDistance::EBGP;
+  expectedRoute.level() = 1;
+
+  EXPECT_CALL(*agentServiceHandler_, co_aliveSince())
+      .Times(AnyNumber())
+      .WillRepeatedly(CoReturn(kAliveSince_));
+  EXPECT_CALL(*agentServiceHandler_, co_getSwitchRunState())
+      .Times(AnyNumber())
+      .WillRepeatedly(CoReturn(fboss::SwitchRunState::CONFIGURED));
+
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+  EXPECT_CALL(
+      *agentServiceHandler_, co_addUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
+      .Times(0);
+  EXPECT_CALL(
+      *agentServiceHandler_,
+      co_deleteUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
+      .Times(0);
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, kTenantVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+  EXPECT_CALL(*agentServiceHandler_, co_addUnicastRoutesInVrf(_, _, kTenantVrf))
+      .WillOnce(
+          [&](int16_t,
+              std::unique_ptr<MockFbossCtrlSvIf::Routes> routes,
+              int32_t) -> folly::coro::Task<void> {
+            EXPECT_EQ(1, routes->size());
+            for (const auto& route : *routes) {
+              EXPECT_EQ(*expectedRoute.dest(), *route.dest());
+              EXPECT_EQ(
+                  expectedRoute.adminDistance().to_optional(),
+                  route.adminDistance().to_optional());
+              EXPECT_EQ(
+                  expectedRoute.level().to_optional(),
+                  route.level().to_optional());
+              EXPECT_THAT(
+                  *route.nextHops(),
+                  testing::UnorderedElementsAre(expectedHop, secondHop));
+            }
+            co_return;
+          });
+  EXPECT_CALL(
+      *agentServiceHandler_, co_deleteUnicastRoutesInVrf(_, _, kTenantVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+
+  auto attrs = std::make_shared<BgpPath>(BgpPathFields{});
+  attrs->setNexthop(vtep);
+  attrs->publish();
+  auto weighted = std::make_shared<WeightedNexthopMap>();
+  weighted->emplace(vtep, kFirstWeight);
+  weighted->emplace(secondVtep, kSecondWeight);
+  folly::coro::blockingWait(fib_->program(/*isSync=*/true));
+  EXPECT_TRUE(fib_->isFullSyncedForVrf(kResolutionVrf));
+  EXPECT_FALSE(fib_->isFullSyncedForVrf(kTenantVrf));
+  folly::coro::blockingWait(fib_->program(/*isSync=*/true, kTenantVrf));
+  EXPECT_TRUE(fib_->isFullSyncedForVrf(kTenantVrf));
+
+  const auto fibOut = fib_->updateControllerVxlanRoute(
+      prefix,
+      attrs,
+      weighted,
+      kResolutionVrf,
+      kTenantVrf,
+      /*enableFibOutTracking=*/true);
+  ASSERT_TRUE(fibOut.has_value());
+  EXPECT_THAT(
+      fibOut->nexthops,
+      testing::UnorderedElementsAre(
+          FibOutNexthop{
+              .address = vtep,
+              .weight = kFirstWeight,
+              .role = FibOutNexthopRole::PRIMARY},
+          FibOutNexthop{
+              .address = secondVtep,
+              .weight = kSecondWeight,
+              .role = FibOutNexthopRole::PRIMARY}));
+  folly::coro::blockingWait(fib_->program(/*isSync=*/false, kTenantVrf));
+
+  fib_->updateUnicastRoute(
+      prefix,
+      nullptr,
+      nullptr,
+      /*isLocalRouteBest=*/false,
+      /*installToFib=*/true,
+      nexthopInfoMap_);
+  folly::coro::blockingWait(fib_->program(/*isSync=*/false, kTenantVrf));
+}
+
 /**
  * @test Test case for syncFib method failing.
  */
 TEST_F(FibFbossUtilFixture, syncFibFail) {
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(
           testing::Throw(fboss::thrift::FbossBaseError("Simulated exception")));
 
@@ -800,18 +988,16 @@ TEST_F(FibFbossUtilFixture, addDel) {
       .Times(AnyNumber())
       .WillRepeatedly(CoReturn(fboss::SwitchRunState::CONFIGURED));
 
-  // Set up expectations for co_addUnicastRoutes() method
   EXPECT_CALL(
-      *agentServiceHandler_, co_addUnicastRoutes(testing::_, testing::_))
+      *agentServiceHandler_, co_addUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
+      .WillOnce(testing::Return(returnSyncFibResp()));
+  EXPECT_CALL(
+      *agentServiceHandler_,
+      co_deleteUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(testing::Return(returnSyncFibResp()));
 
-  // Set up expectations for co_deleteUnicastRoutes() method
-  EXPECT_CALL(
-      *agentServiceHandler_, co_deleteUnicastRoutes(testing::_, testing::_))
-      .WillOnce(testing::Return(returnSyncFibResp()));
-
-  // Do not expect to get call for syncFib()
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  // Do not expect to get call for syncFibInVrf()
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .Times(0);
 
   /*
@@ -854,19 +1040,18 @@ TEST_F(FibFbossUtilFixture, addFail) {
       .Times(AnyNumber())
       .WillRepeatedly(CoReturn(fboss::SwitchRunState::CONFIGURED));
 
-  // Set up expectations for co_addUnicastRoutes() method
   EXPECT_CALL(
-      *agentServiceHandler_, co_addUnicastRoutes(testing::_, testing::_))
+      *agentServiceHandler_, co_addUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(
           testing::Throw(fboss::thrift::FbossBaseError("Simulated exception")));
 
-  // Do not expect calls to co_deleteUnicastRoutes() method
   EXPECT_CALL(
-      *agentServiceHandler_, co_deleteUnicastRoutes(testing::_, testing::_))
+      *agentServiceHandler_,
+      co_deleteUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
       .Times(0);
 
-  // Do not expect to get call for syncFib()
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  // Do not expect to get call for syncFibInVrf()
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .Times(0);
 
   // Do not expect to get call for success()
@@ -941,19 +1126,18 @@ TEST_F(FibFbossUtilFixture, delFail) {
       .Times(AnyNumber())
       .WillRepeatedly(CoReturn(fboss::SwitchRunState::CONFIGURED));
 
-  // Do not expect to get call for co_addUnicastRoutes()
   EXPECT_CALL(
-      *agentServiceHandler_, co_addUnicastRoutes(testing::_, testing::_))
+      *agentServiceHandler_, co_addUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
       .Times(0);
 
-  // Set up expectations for co_deleteUnicastRoutes() method
   EXPECT_CALL(
-      *agentServiceHandler_, co_deleteUnicastRoutes(testing::_, testing::_))
+      *agentServiceHandler_,
+      co_deleteUnicastRoutesInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(
           testing::Throw(fboss::thrift::FbossBaseError("Simulated exception")));
 
-  // Do not expect to get call for syncFib()
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  // Do not expect to get call for syncFibInVrf()
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .Times(0);
 
   /*
@@ -1016,7 +1200,7 @@ TEST_F(FibFbossUtilFixture, delFail) {
  * There is no back-off in this case.
  */
 TEST_F(FibFbossUtilFixture, keepaliveFail) {
-  EXPECT_CALL(*agentServiceHandler_, co_syncFib(testing::_, testing::_))
+  EXPECT_CALL(*agentServiceHandler_, co_syncFibInVrf(_, _, fboss::kDefaultVrf))
       .WillOnce(testing::Return(returnSyncFibResp()));
 
   EXPECT_CALL(*agentServiceHandler_, co_aliveSince())

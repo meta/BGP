@@ -143,11 +143,34 @@ class Fib : public boost::noncopyable {
         enableFibOutTracking);
   }
 
+  virtual std::optional<std::string> checkControllerVxlanConfig() const {
+    return "Controller VXLAN routes require the FBOSS FIB adapter";
+  }
+
+  virtual std::optional<FibOutRoute> updateControllerVxlanRoute(
+      const folly::CIDRNetwork& /*prefix*/,
+      const std::shared_ptr<const BgpPath>& /*attrs*/,
+      const std::shared_ptr<const WeightedNexthopMap>& /*weightedNexthops*/,
+      VrfId /*nextHopVrf*/,
+      VrfId /*vni*/,
+      bool /*enableFibOutTracking*/) {
+    return std::nullopt;
+  }
+
   /** Return whether the platform FIB endpoint is connected. */
   virtual bool isConnected() const = 0;
 
   /** Return whether the platform has completed its required initial sync. */
   virtual bool isFullSynced() const = 0;
+
+  /** Return whether programming other VRFs requires a default-VRF sync. */
+  virtual bool requiresDefaultVrfSync() const {
+    return false;
+  }
+
+  virtual bool isFullSyncedForVrf(VrfId /*vrfId*/) const {
+    return isFullSynced();
+  }
 
   /*
    * Submit the currently staged platform batch. `vrfId` is the routing table

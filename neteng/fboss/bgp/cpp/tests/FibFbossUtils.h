@@ -20,6 +20,8 @@
  * */
 #pragma once
 
+#include <thrift/lib/cpp2/util/ScopedServerInterfaceThread.h>
+
 #include "neteng/fboss/bgp/cpp/tests/BoundedWaitUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/FibFbossMock.h"
 namespace facebook::bgp {
@@ -43,18 +45,13 @@ class FibFbossUtilFixture : public ::testing::Test {
     // Set up the mock agent client
     agentServiceHandler_ = std::make_shared<MockFbossCtrlSvIf>();
     agentServerThread_ =
-        std::make_shared<apache::thrift::ScopedServerInterfaceThread>(
-            agentServiceHandler_,
-            "::1",
-            0, // // Use a random available port and not
-               // facebook::bgp::kFbossAgentPort
-            services::TLSConfig::applyDefaultsToThriftServer);
-    servicerouter::getMockSRClientFactory(false).registerMockService(
-        "agent", agentServerThread_);
+        std::make_unique<apache::thrift::ScopedServerInterfaceThread>(
+            agentServiceHandler_);
 
     evbThread_ = std::thread([&]() {
       XLOG(INFO, "Start evb for MockFib programming...");
-      fib_ = FibFbossMock::createFibFboss(&evb_, asyncScope_, fibMsgQ_);
+      fib_ = FibFbossMock::createFibFboss(
+          &evb_, asyncScope_, fibMsgQ_, *agentServerThread_);
       fib_->agentAliveSince_ = kAliveSince_;
       evb_.loopForever();
       XLOG(INFO, "Successfully terminated evbThread");
@@ -72,11 +69,9 @@ class FibFbossUtilFixture : public ::testing::Test {
     folly::coro::blockingWait(fib_->asyncScope_.cancelAndJoinAsync());
     evb_.runInEventBaseThreadAndWait([&]() { fib_->stop(); });
 
+    fib_.reset();
     agentServerThread_.reset();
     agentServiceHandler_.reset();
-    servicerouter::getMockSRClientFactory(false).unregisterMockService("agent");
-
-    fib_.reset();
     evb_.terminateLoopSoon();
     evbThread_.join();
   }
@@ -150,7 +145,7 @@ class FibFbossUtilFixture : public ::testing::Test {
     co_return;
   }
 
-  std::shared_ptr<apache::thrift::ScopedServerInterfaceThread>
+  std::unique_ptr<apache::thrift::ScopedServerInterfaceThread>
       agentServerThread_;
   std::shared_ptr<MockFbossCtrlSvIf> agentServiceHandler_;
   std::unique_ptr<FibFbossMock> fib_;

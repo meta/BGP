@@ -20,6 +20,7 @@
 #include "neteng/fboss/bgp/cpp/rib/Fib.h"
 
 #include <fboss/agent/if/gen-cpp2/ctrl_types.h>
+#include <folly/container/F14Set.h>
 #include <folly/coro/AsyncScope.h>
 #include <folly/coro/Mutex.h>
 #include <folly/coro/Task.h>
@@ -62,12 +63,31 @@ class FibFboss : public Fib {
       const std::optional<folly::IPAddress>& backupAddr,
       bool enableFibOutTracking = false) override;
 
+  std::optional<std::string> checkControllerVxlanConfig() const override;
+
+  std::optional<FibOutRoute> updateControllerVxlanRoute(
+      const folly::CIDRNetwork& prefix,
+      const std::shared_ptr<const BgpPath>& attrs,
+      const std::shared_ptr<const WeightedNexthopMap>& weightedNexthops,
+      VrfId nextHopVrf,
+      VrfId vni,
+      bool enableFibOutTracking) override;
+
   folly::coro::Task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 
   bool isFullSynced() const override {
     return fullSynced_;
+  }
+
+  bool requiresDefaultVrfSync() const override {
+    return true;
+  }
+
+  bool isFullSyncedForVrf(VrfId vrfId) const override {
+    return vrfId == fboss::kDefaultVrf ? fullSynced_
+                                       : syncedVrfs_.contains(vrfId);
   }
 
   bool isConnected() const override {
@@ -137,21 +157,17 @@ class FibFboss : public Fib {
   folly::coro::Task<void> keepAliveRoutine();
   folly::coro::Task<void> keepAlive();
 
+  bool canProgramVrf(VrfId vrfId, bool isSync) const;
+
   // agent start timestamp in seconds returned by client_.aliveSince()
   int64_t agentAliveSince_{0};
 
   /*
-   * Flag to indicate if BGP-Agent is in-sync in real time. This is to make
-   * sure we do not process calls before syncFib when agent reconnects(or first
-   * time connects).
-   *
-   * ATTN: this flag is different from `initialFibSynced_` defined in `Fib.h`.
-   *
-   *  - `fullSynced_` flag will be modified if BGP is in disconnected state
-   *    with agent;
-   *  - `initialFibSynced` flag will NOT be modified once populated;
+   * Tracks default-VRF sync with the current agent. A restart or disconnect
+   * invalidates it.
    */
   bool fullSynced_{false};
+  folly::F14FastSet<VrfId> syncedVrfs_;
 
   /*
    * mutex protects client_

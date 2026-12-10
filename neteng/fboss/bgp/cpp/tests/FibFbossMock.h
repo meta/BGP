@@ -25,12 +25,11 @@
 #include <fboss/agent/if/gen-cpp2/ctrl_types.h>
 #include <folly/coro/BlockingWait.h>
 #include <gmock/gmock.h>
+#include <thrift/lib/cpp2/util/ScopedServerInterfaceThread.h>
 #include "fboss/agent/if/gen-cpp2/FbossCtrl.h"
 #include "neteng/fboss/bgp/cpp/common/Consts.h"
 #include "neteng/fboss/bgp/cpp/rib/FibFboss.h"
 #include "neteng/fboss/bgp/cpp/rib/FibProgrammingHolddown.h"
-#include "servicerouter/client/cpp2/ServiceRouter.h"
-#include "servicerouter/client/cpp2/mocks/MockSRClientFactory.h"
 
 namespace facebook::bgp {
 
@@ -88,6 +87,25 @@ class MockHoldDownState : public HoldDownState {
  */
 class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
  public:
+  using Routes = std::vector<::facebook::fboss::UnicastRoute>;
+  using Prefixes = std::vector<::facebook::fboss::IpPrefix>;
+
+  MOCK_METHOD(
+      (folly::coro::Task<void>),
+      co_syncFibInVrf,
+      (int16_t, std::unique_ptr<Routes>, int32_t),
+      (override));
+  MOCK_METHOD(
+      (folly::coro::Task<void>),
+      co_addUnicastRoutesInVrf,
+      (int16_t, std::unique_ptr<Routes>, int32_t),
+      (override));
+  MOCK_METHOD(
+      (folly::coro::Task<void>),
+      co_deleteUnicastRoutesInVrf,
+      (int16_t, std::unique_ptr<Prefixes>, int32_t),
+      (override));
+
   /**
    * @brief Mock method for synchronizing the FIB (Forwarding Information Base).
    *
@@ -177,27 +195,16 @@ class FibFbossMock : public facebook::bgp::FibFboss {
    * @param evb Event base for asynchronous operations.
    * @param asyncScope Asynchronous scope for coroutines.
    * @param toRibQ Message queue for sending messages to RIB.
+   * @param agentServer Loopback Thrift server for the mock FBOSS agent.
    */
   FibFbossMock(
       folly::EventBase* evb,
       folly::coro::CancellableAsyncScope& asyncScope,
-      Fib::FibMessageQueue& toRibQ)
-      : FibFboss(evb, asyncScope, toRibQ) {
+      Fib::FibMessageQueue& toRibQ,
+      const apache::thrift::ScopedServerInterfaceThread& agentServer)
+      : FibFboss(evb, asyncScope, toRibQ), agentServer_(agentServer) {
     programmingHistory_ = std::make_unique<MockProgrammingHistory>();
     holdDownState_ = std::make_unique<MockHoldDownState>();
-  }
-
-  /**
-   * @brief Creates a mock FBOSS agent client.
-   *
-   *
-   * @return std::unique_ptr<apache::thrift::Client<fboss::FbossCtrl>>
-   * Returns a unique pointer to a mocked FBOSS agent client.
-   */
-  std::unique_ptr<apache::thrift::Client<fboss::FbossCtrl>>
-  createFibFbossClientHelper() {
-    auto& factory = servicerouter::cpp2::getClientFactory();
-    return factory.getSRClientUnique<fboss::FbossCtrl>("agent");
   }
 
   /**
@@ -206,7 +213,8 @@ class FibFbossMock : public facebook::bgp::FibFboss {
    * Creates a mocked version of FbossCtrlAsyncClient and a batch.
    */
   void connectAgent() override {
-    client_ = createFibFbossClientHelper();
+    client_ = agentServer_
+                  .newStickyClient<apache::thrift::Client<fboss::FbossCtrl>>();
 
     // Create a batch.
     batch_ = std::make_unique<Batch>();
@@ -220,18 +228,23 @@ class FibFbossMock : public facebook::bgp::FibFboss {
    * @param evb Event base for asynchronous operations.
    * @param asyncScope Asynchronous scope for coroutines.
    * @param toRibQ Message queue for sending messages to RIB.
+   * @param agentServer Loopback Thrift server for the mock FBOSS agent.
    * @return std::unique_ptr<FibFbossMock>
    */
   static std::unique_ptr<FibFbossMock> createFibFboss(
       folly::EventBase* evb,
       folly::coro::CancellableAsyncScope& asyncScope,
-      Fib::FibMessageQueue& toRibQ) {
-    auto fib = std::unique_ptr<FibFbossMock>(
-        new FibFbossMock(evb, asyncScope, toRibQ));
+      Fib::FibMessageQueue& toRibQ,
+      const apache::thrift::ScopedServerInterfaceThread& agentServer) {
+    auto fib =
+        std::make_unique<FibFbossMock>(evb, asyncScope, toRibQ, agentServer);
 
     fib->connectAgent();
     return fib;
   }
+
+ private:
+  const apache::thrift::ScopedServerInterfaceThread& agentServer_;
 };
 
 } // namespace facebook::bgp

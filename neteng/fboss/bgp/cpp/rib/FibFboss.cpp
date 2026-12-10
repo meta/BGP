@@ -39,6 +39,11 @@ DEFINE_int32(
     facebook::bgp::kFbossAgentRecvTimeout.count(),
     "Agent thrift receive timeout in ms");
 
+DEFINE_string(
+    controller_vxlan_overlay_dst_mac,
+    "",
+    "Optional inner destination MAC for Controller VXLAN next hops");
+
 namespace {
 static const int kBgpClientId =
     static_cast<int>(facebook::fboss::ClientID::BGPD);
@@ -83,6 +88,14 @@ std::shared_ptr<const FibOutTopologyInfoMap> retainSubmittedTopologyInfo(
     }
   }
   return retained->empty() ? nullptr : std::move(retained);
+}
+
+fboss::UnicastRoute makeUnicastRoute(const folly::CIDRNetwork& prefix) {
+  fboss::UnicastRoute route;
+  route.dest()->ip() = network::toBinaryAddress(prefix.first);
+  route.dest()->prefixLength() = prefix.second;
+  route.adminDistance() = fboss::AdminDistance::EBGP;
+  return route;
 }
 
 } // namespace
@@ -138,6 +151,7 @@ void FibFboss::disconnectAgent() {
   XLOG(INFO, "Disconnecting wedge_agent ...");
   client_.reset();
   fullSynced_ = false;
+  syncedVrfs_.clear();
   agentAliveSince_ = 0;
   /*
    * No need to have the batch_ anymore since we do not connect to
@@ -292,10 +306,7 @@ std::optional<FibOutRoute> FibFboss::updateUnicastRouteWithBackup(
     }
   }
 
-  fboss::UnicastRoute tRoute;
-  tRoute.dest()->ip() = network::toBinaryAddress(prefix.first);
-  tRoute.dest()->prefixLength() = prefix.second;
-  tRoute.adminDistance() = fboss::AdminDistance::EBGP;
+  auto tRoute = makeUnicastRoute(prefix);
   tRoute.nextHops() = std::move(tNextHops);
   std::optional<int32_t> fibOutClassId;
   if (classId) {
@@ -322,6 +333,65 @@ std::optional<FibOutRoute> FibFboss::updateUnicastRouteWithBackup(
       : std::nullopt;
 }
 
+std::optional<std::string> FibFboss::checkControllerVxlanConfig() const {
+  return std::nullopt;
+}
+
+std::optional<FibOutRoute> FibFboss::updateControllerVxlanRoute(
+    const folly::CIDRNetwork& prefix,
+    const std::shared_ptr<const BgpPath>& attrs,
+    const std::shared_ptr<const WeightedNexthopMap>& weightedNexthops,
+    VrfId nextHopVrf,
+    VrfId vni,
+    bool enableFibOutTracking) {
+  if (!client_ || !weightedNexthops || weightedNexthops->empty()) {
+    return std::nullopt;
+  }
+
+  auto route = makeUnicastRoute(prefix);
+  route.level() = 1;
+  route.nextHops()->reserve(weightedNexthops->size());
+  FibNexthopSet fibOutNextHops;
+  if (enableFibOutTracking) {
+    fibOutNextHops.reserve(weightedNexthops->size());
+  }
+  for (const auto& [vtep, weight] : *weightedNexthops) {
+    auto& nextHop = route.nextHops()->emplace_back();
+    nextHop.address() = network::toBinaryAddress(vtep);
+    nextHop.weight() = weight;
+    nextHop.vrf() = nextHopVrf;
+    // SwAgent supplies the ID from its single configured VXLAN tunnel.
+    nextHop.tunnelType() = fboss::TunnelType::VXLAN;
+    nextHop.tunnelVni() = vni;
+    if (!FLAGS_controller_vxlan_overlay_dst_mac.empty()) {
+      nextHop.overlayDstMac() = FLAGS_controller_vxlan_overlay_dst_mac;
+    }
+    if (enableFibOutTracking) {
+      fibOutNextHops.push_back(
+          FibOutNexthop{
+              .address = vtep,
+              .weight = weight,
+              .role = FibOutNexthopRole::PRIMARY});
+    }
+  }
+  batch_->toAdd.emplace_back(std::move(route));
+  batch_->waitForAck[attrs][prefix] = weightedNexthops;
+
+  if (!enableFibOutTracking) {
+    return std::nullopt;
+  }
+  return FibOutRoute{
+      .nexthops = std::move(fibOutNextHops),
+      .metadata = FibOutRouteMetadata::program(
+          static_cast<int32_t>(fboss::AdminDistance::EBGP), std::nullopt),
+  };
+}
+
+bool FibFboss::canProgramVrf(VrfId vrfId, bool isSync) const {
+  return vrfId == fboss::kDefaultVrf ||
+      (fullSynced_ && (isSync || isFullSyncedForVrf(vrfId)));
+}
+
 folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
   std::unique_lock<folly::coro::Mutex> lock{
       co_await agentMutex_.co_scoped_lock()};
@@ -331,10 +401,7 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
     co_return;
   }
 
-  if (isSync && batch_->toDelete.size()) {
-    XLOGF(DBG1, "Sync FIB with {} routes to delete.", batch_->toDelete.size());
-  }
-
+  const bool isDefaultVrf = vrfId == fboss::kDefaultVrf;
   /*
    * Now handle this batch. And prepare for the new batch. The calls after the
    * next two lines could be blocked to wait for FBOSS agent to ack.
@@ -342,6 +409,17 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
    */
   auto process = std::move(batch_);
   batch_ = std::make_unique<Batch>();
+
+  // Keepalive can invalidate the sync state while program() waits for the
+  // lock. The RIB builds a fresh batch when it handles the next FibSyncReq.
+  if (!canProgramVrf(vrfId, isSync)) {
+    XLOGF(INFO, "Discarding staged FIB batch for VRF {} during resync", vrfId);
+    co_return;
+  }
+
+  if (isSync && !process->toDelete.empty()) {
+    XLOGF(DBG1, "Sync FIB with {} routes to delete.", process->toDelete.size());
+  }
 
   try {
     /*
@@ -352,7 +430,7 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
     if (isSync) {
       XLOG(INFO, "Start syncFib...");
       const auto syncStart = std::chrono::steady_clock::now();
-      co_await client_->co_syncFib(kBgpClientId, process->toAdd);
+      co_await client_->co_syncFibInVrf(kBgpClientId, process->toAdd, vrfId);
       const auto syncDurationMs =
           std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - syncStart)
@@ -366,7 +444,7 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
           syncDurationMs);
       programmingHistory_->markProgrammingSuccess();
       // populate one-time flag to mark initial FIB synced
-      if (!initialFibSynced_) {
+      if (isDefaultVrf && !initialFibSynced_) {
         initialFibSynced_ = true;
 
         // log BGP++ initialization event
@@ -386,8 +464,8 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
           XLOGF(DBG3, "Delete unicast routes: {}", folly::join(",", strVec));
         }
 
-        co_await client_->co_deleteUnicastRoutes(
-            kBgpClientId, process->toDelete);
+        co_await client_->co_deleteUnicastRoutesInVrf(
+            kBgpClientId, process->toDelete, vrfId);
         FibStats::addFibUcastUpdates();
 
         XLOGF(INFO, "Programmed HW with {} withdraw", process->toDelete.size());
@@ -406,7 +484,8 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
           XLOGF(DBG3, "Add unicast routes: {}", folly::join(",", strVec));
         }
 
-        co_await client_->co_addUnicastRoutes(kBgpClientId, process->toAdd);
+        co_await client_->co_addUnicastRoutesInVrf(
+            kBgpClientId, process->toAdd, vrfId);
         FibStats::addFibUcastUpdates();
 
         XLOGF(INFO, "Programmed HW with {} updates.", process->toAdd.size());
@@ -437,8 +516,13 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
   // Programming succeeded. The agent is programmable
   FibStats::setAgentProgrammable(true);
 
-  // update fullSynced_ flag
-  fullSynced_ |= isSync;
+  if (isSync) {
+    if (isDefaultVrf) {
+      fullSynced_ = true;
+    } else {
+      syncedVrfs_.insert(vrfId);
+    }
+  }
   FibStats::setFibSyncStatus(fullSynced_);
 
   // notify back to Rib that all prefixes have been installed in HW
@@ -495,11 +579,15 @@ folly::coro::Task<void> FibFboss::keepAlive() {
      * CONFIGURED state.
      */
     if (status == fboss::SwitchRunState::CONFIGURED) {
+      fullSynced_ = false;
+      FibStats::setFibSyncStatus(fullSynced_);
+      syncedVrfs_.clear();
       if (holdDownState_->clearHoldDownState()) {
         XLOG(INFO, "Request full SyncFib.");
         agentAliveSince_ = aliveSince;
         toRibQ_.push(FibSyncReq{});
       } else {
+        // Keep the previous timestamp so the next keepalive retries.
         XLOG(
             INFO,
             "Hold down state is not cleared. postpone full sync request.");

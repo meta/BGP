@@ -1456,7 +1456,10 @@ bool RibDC::replacePathSelectionPolicy(
  *    (if available);
  *  - Otherwise, we let rib policy overwrite the route attributes
  */
-void RibDC::applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) {
+void RibDC::applyPerRouteCteWeights(
+    RibVrf& vrf,
+    RibEntry& entry,
+    const PerRouteCteResult& cteResult) {
   // Route attribute policy applies to the default VRF only.
   if (!isVrfCTECapable(vrf.vrfId())) {
     return;
@@ -1466,7 +1469,8 @@ void RibDC::applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) {
   RouteAttributePolicy::RibChange ribChange;
   bool matched = false;
   if (routeAttributePolicy_) {
-    matched = routeAttributePolicy_->overwriteRouteAttributes(entry, ribChange);
+    matched = routeAttributePolicy_->overwriteRouteAttributes(
+        entry, ribChange, cteResult.statementWeights);
   }
   if (!matched) {
     // if rib has non-empty lbw, reset it to 0 and add rib to update list
@@ -1481,11 +1485,30 @@ void RibDC::applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) {
     vrf.addToFibBatch(entry);
   }
 
-  // Fractional milliseconds, so the sum export adds up sub-millisecond routes.
+  /*
+   * Fractional milliseconds, so the sum export adds up sub-millisecond routes.
+   * Includes the compute time, so one sample covers all CTE work on the route.
+   */
   RibStatsDC::STATS_ribRouteAttributeOverwriteTimeMs.addValue(
       std::chrono::duration<double, std::milli>(
-          std::chrono::steady_clock::now() - startTime)
+          cteResult.computeTime +
+          (std::chrono::steady_clock::now() - startTime))
           .count());
+}
+
+PerRouteCteResult RibDC::computePerRouteCteWeights(
+    VrfId vrfId,
+    const RibEntry& entry) noexcept {
+  PerRouteCteResult result;
+  // Route attribute policy applies to the default VRF only.
+  if (!isVrfCTECapable(vrfId) || !routeAttributePolicy_) {
+    return result;
+  }
+  const auto startTime = std::chrono::steady_clock::now();
+  result.statementWeights =
+      routeAttributePolicy_->computeStatementWeights(entry);
+  result.computeTime = std::chrono::steady_clock::now() - startTime;
+  return result;
 }
 
 std::pair<bool, bool> RibDC::runBestPathSelection(

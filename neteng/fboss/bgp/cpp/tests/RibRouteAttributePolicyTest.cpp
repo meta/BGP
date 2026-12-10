@@ -24,6 +24,8 @@
 #include <gtest/gtest.h>
 
 #define RibBase_TEST_FRIENDS                                                   \
+  FRIEND_TEST(                                                                 \
+      RibFixtureAddPathTestSuite, ComputeCteUcmpWeightsReturnsMatchedRoutes);  \
   friend class RibFixtureAddPathTestSuite;                                     \
   friend class RibFsdbFixture;                                                 \
   FRIEND_TEST(RibFixtureAddPathTestSuite, LbwProgramFibTest);                  \
@@ -82,9 +84,11 @@
 #define RouteAttributePolicy_TEST_FRIENDS \
   FRIEND_TEST(RibFixtureAddPathTestSuite, LbwProgramFibTest);
 
-#define RibDC_TEST_FRIENDS \
-  FRIEND_TEST(             \
-      RibFixtureAddPathTestSuite, StopJoinsCoroutinesBeforeResettingTimer);
+#define RibDC_TEST_FRIENDS                                                  \
+  FRIEND_TEST(                                                              \
+      RibFixtureAddPathTestSuite, StopJoinsCoroutinesBeforeResettingTimer); \
+  FRIEND_TEST(                                                              \
+      RibFixtureAddPathTestSuite, ComputeCteUcmpWeightsReturnsMatchedRoutes);
 
 #include "configerator/structs/neteng/bgp_policy/thrift/gen-cpp2/rib_policy_types.h"
 #include "neteng/fboss/bgp/cpp/stats/StatsDC.h"
@@ -2554,6 +2558,63 @@ TEST_P(RibFixtureAddPathTestSuite, StopJoinsCoroutinesBeforeResettingTimer) {
    * single rib_->stop(), which cancels + joins it and runs the assertion.
    */
   probeRunning.wait();
+}
+
+/*
+ * Test computePerRouteCteWeights() returns the statement and weights for a
+ * route a statement matches, and no statement for a route no statement matches
+ * or outside the default VRF.
+ */
+TEST_P(RibFixtureAddPathTestSuite, ComputeCteUcmpWeightsReturnsMatchedRoutes) {
+  constexpr int32_t kCteWeight = 10;
+  TBgpPathMatcher tMatcher;
+  tMatcher.community_list() = createTCommunityListMatch(
+      {createTBgpCommunityMatch(200, 100)},
+      routing_policy::BooleanOperator::AND);
+  TNextHopWeightAction tNexthopWeightAction;
+  tNexthopWeightAction.path_matchers()->push_back(tMatcher);
+  tNexthopWeightAction.weight() = kCteWeight;
+  TRouteAttributeUcmpAction tUcmpAction;
+  tUcmpAction.nexthop_weight_actions()->push_back(tNexthopWeightAction);
+
+  auto result = sendRouteAttributePolicySet(
+      createTRouteAttributePolicyUcmp({kV6Prefix1}, tUcmpAction));
+  ASSERT_TRUE(*result.success());
+  rib_->waitForRouteAttributePolicyUpdate();
+
+  nettools::bgplib::BgpAttrCommunitiesC communities;
+  communities.emplace_back(200, 100);
+  auto attrs =
+      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
+  attrs->setCommunities(communities);
+  attrs->publish();
+  sendAnnouncement(
+      PrefixPathIds{{kV6Prefix1, kDefaultPathID}, {kV6Prefix2, kDefaultPathID}},
+      eBgpPeer1_,
+      attrs);
+  auto fibFuture = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  fibFuture.wait();
+
+  rib_->evb_.runInEventBaseThreadAndWait([&]() {
+    const auto matched = rib_->computePerRouteCteWeights(
+        fboss::kDefaultVrf, rib_->defaultVrf_.ribEntries().at(kV6Prefix1));
+    const auto& weights = matched.statementWeights;
+    EXPECT_TRUE(weights.statementName.has_value());
+    ASSERT_EQ(1, weights.nexthopWeights.size());
+    EXPECT_EQ(kCteWeight, weights.nexthopWeights.begin()->second.weight);
+
+    EXPECT_FALSE(rib_->computePerRouteCteWeights(
+                         fboss::kDefaultVrf,
+                         rib_->defaultVrf_.ribEntries().at(kV6Prefix2))
+                     .statementWeights.statementName.has_value());
+    // The route attribute policy applies to the default VRF only.
+    constexpr VrfId kTestVrf{1};
+    const auto otherVrf = rib_->computePerRouteCteWeights(
+        kTestVrf, rib_->defaultVrf_.ribEntries().at(kV6Prefix1));
+    EXPECT_FALSE(otherVrf.statementWeights.statementName.has_value());
+    EXPECT_TRUE(otherVrf.statementWeights.nexthopWeights.empty());
+  });
 }
 
 } // namespace bgp

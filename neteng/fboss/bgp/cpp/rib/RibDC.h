@@ -230,11 +230,15 @@ class RibDC : public RibBase {
       bool isBootstrap = false) override;
 
   /*
-   * Apply the route attribute policy to `entry` after path selection. Skipped
-   * outside the default VRF. A route that matches no statement has its
-   * route-level LBW reset. A changed route is added to the VRF's FIB batch.
+   * Apply the route attribute policy to `entry` after path selection, using
+   * the weights computePerRouteCteWeights() returned for it. Skipped outside
+   * the default VRF. A route that matches no statement has its route-level LBW
+   * reset. A changed route is added to the VRF's FIB batch.
    */
-  void applyCteRouteAttributes(RibVrf& vrf, RibEntry& entry) override;
+  void applyPerRouteCteWeights(
+      RibVrf& vrf,
+      RibEntry& entry,
+      const PerRouteCteResult& cteResult) override;
 
   folly::coro::Task<void> processRibPolicyMsgLoop() noexcept override;
   /* CPS message handlers — DC-only. No virtuals on RibBase; RibDC's
@@ -316,6 +320,11 @@ class RibDC : public RibBase {
   std::pair<bool, bool> runBestPathSelection(
       RibCounters& ribCounters,
       RibEntry& entry) noexcept override;
+
+  // Computes the route's CTE statement and weights before path selection.
+  PerRouteCteResult computePerRouteCteWeights(
+      VrfId vrfId,
+      const RibEntry& entry) noexcept override;
 
   /*
    * Static orchestrator with an explicit policy parameter. Used by

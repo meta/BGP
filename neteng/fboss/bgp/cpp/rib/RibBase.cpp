@@ -1836,6 +1836,7 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
       continue;
     }
 
+    const auto cteResult = computePerRouteCteWeights(vrfId, ribEntry);
     auto pathSelectionStartTime = std::chrono::steady_clock::now();
     auto [bestpathChanged, nexthopChanged] =
         runBestPathSelection(vrf->ribCounters(), ribEntry);
@@ -1864,7 +1865,7 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
      * detach version (the ordering AdjRibGroup::isEntryShared relies on).
      */
 
-    applyCteRouteAttributes(*vrf, ribEntry);
+    applyPerRouteCteWeights(*vrf, ribEntry, cteResult);
     enqueueCanonicalRibUpdate(vrfId, ribEntry);
 
     // update fib for all entries if fullsync

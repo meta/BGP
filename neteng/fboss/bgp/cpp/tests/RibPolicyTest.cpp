@@ -3469,8 +3469,8 @@ WeightedNexthopMap computedWeights(
 } // namespace
 
 /*
- * Test computeStatementWeights returns the active statement and each nexthop's
- * weight without changing the route.
+ * Test computeStatementWeights returns the matching statement and each
+ * nexthop's weight without changing the route.
  */
 TEST_F(
     RouteAttributeUcmpActionFixture,
@@ -3492,12 +3492,14 @@ TEST_F(
 
   const auto statementWeights = raPolicy->computeStatementWeights(matched);
   const WeightedNexthopMap expected{{kV4Nexthop1, nhWt1}, {kV4Nexthop2, nhWt2}};
-  EXPECT_NE(nullptr, statementWeights.statement);
+  EXPECT_EQ(
+      tPolicy.route_attribute_policy()->statements()->begin()->first,
+      statementWeights.statementName);
   EXPECT_EQ(expected, computedWeights(statementWeights));
   EXPECT_EQ(nullptr, matched.getMultipathWeightedNexthops());
 
   const auto noStatementWeights = raPolicy->computeStatementWeights(unmatched);
-  EXPECT_EQ(nullptr, noStatementWeights.statement);
+  EXPECT_FALSE(noStatementWeights.statementName.has_value());
   EXPECT_TRUE(noStatementWeights.nexthopWeights.empty());
 }
 
@@ -3615,6 +3617,100 @@ TEST_F(
     EXPECT_EQ(0, matched.actionIndex);
     EXPECT_EQ(nhWt1, matched.weight);
   }
+}
+
+/*
+ * Test that computing weights before path selection and applying them after
+ * gives the same weights as computing and applying them after path selection.
+ */
+TEST_F(
+    RouteAttributeUcmpActionFixture,
+    ComputeBeforeSelectionMatchesComputeAfter) {
+  const auto tPolicy =
+      createTRibPolicyUcmp({kV4Prefix2}, tRouteAttributeUcmpAction);
+  const auto raPolicy =
+      std::make_unique<RouteAttributePolicy>(*tPolicy.route_attribute_policy());
+  const auto peer1 = TinyPeerInfo(
+      kPeerAddr1, kPeerAsn1, kPeerRouterId1, BgpSessionType::EBGP, false);
+  const auto peer2 = TinyPeerInfo(
+      kPeerAddr2, kPeerAsn2, kPeerRouterId2, BgpSessionType::EBGP, false);
+  RibEntry computedBefore(kV4Prefix2);
+  RibEntry computedAfter(kV4Prefix2);
+  for (auto* entry : {&computedBefore, &computedAfter}) {
+    ASSERT_TRUE(entry->updatePath(peer1, attrs1, false));
+    ASSERT_TRUE(entry->updatePath(peer2, attrs2, false));
+  }
+
+  // New flow: compute, select, then apply the saved weights.
+  const auto statementWeights =
+      raPolicy->computeStatementWeights(computedBefore);
+  RibDC::selectBestPath(
+      computedBefore, multipathSelector, bestpathSelector, false, 0);
+  RouteAttributePolicy::RibChange beforeChange;
+  EXPECT_TRUE(raPolicy->overwriteRouteAttributes(
+      computedBefore, beforeChange, statementWeights));
+
+  // Old flow: select, then compute and apply in one call.
+  RibDC::selectBestPath(
+      computedAfter, multipathSelector, bestpathSelector, false, 0);
+  RouteAttributePolicy::RibChange afterChange;
+  EXPECT_TRUE(raPolicy->overwriteRouteAttributes(computedAfter, afterChange));
+
+  const WeightedNexthopMap expected{{kV4Nexthop1, nhWt1}, {kV4Nexthop2, nhWt2}};
+  EXPECT_EQ(expected, computedWeights(statementWeights));
+  EXPECT_EQ(expected, *computedBefore.getMultipathWeightedNexthops());
+  EXPECT_EQ(expected, *computedAfter.getMultipathWeightedNexthops());
+}
+
+// Test the step after path selection applies the computed weights as given.
+TEST_F(RouteAttributeUcmpActionFixture, PostSelectionAppliesComputedWeights) {
+  const auto tPolicy =
+      createTRibPolicyUcmp({kV4Prefix2}, tRouteAttributeUcmpAction);
+  const auto raPolicy =
+      std::make_unique<RouteAttributePolicy>(*tPolicy.route_attribute_policy());
+  RibEntry ribEntry(kV4Prefix2);
+  ASSERT_TRUE(ribEntry.updatePath(
+      TinyPeerInfo(
+          kPeerAddr1, kPeerAsn1, kPeerRouterId1, BgpSessionType::EBGP, false),
+      attrs1,
+      false));
+
+  auto statementWeights = raPolicy->computeStatementWeights(ribEntry);
+  RibDC::selectBestPath(
+      ribEntry, multipathSelector, bestpathSelector, false, 0);
+  statementWeights.nexthopWeights.at(kV4Nexthop1).weight = 7;
+  RouteAttributePolicy::RibChange change;
+  EXPECT_TRUE(
+      raPolicy->overwriteRouteAttributes(ribEntry, change, statementWeights));
+
+  const WeightedNexthopMap expected{{kV4Nexthop1, 7}};
+  EXPECT_EQ(expected, *ribEntry.getMultipathWeightedNexthops());
+}
+
+// Test applying weights whose statement is not in the policy changes nothing.
+TEST_F(RouteAttributeUcmpActionFixture, PostSelectionIgnoresUnknownStatement) {
+  const auto tPolicy =
+      createTRibPolicyUcmp({kV4Prefix2}, tRouteAttributeUcmpAction);
+  const auto raPolicy =
+      std::make_unique<RouteAttributePolicy>(*tPolicy.route_attribute_policy());
+  RibEntry ribEntry(kV4Prefix2);
+  ASSERT_TRUE(ribEntry.updatePath(
+      TinyPeerInfo(
+          kPeerAddr1, kPeerAsn1, kPeerRouterId1, BgpSessionType::EBGP, false),
+      attrs1,
+      false));
+
+  auto statementWeights = raPolicy->computeStatementWeights(ribEntry);
+  ASSERT_TRUE(statementWeights.statementName.has_value());
+  RibDC::selectBestPath(
+      ribEntry, multipathSelector, bestpathSelector, false, 0);
+  const auto* weightsBefore = ribEntry.getMultipathWeightedNexthops().get();
+  statementWeights.statementName = "not_in_policy";
+  RouteAttributePolicy::RibChange change;
+  EXPECT_FALSE(
+      raPolicy->overwriteRouteAttributes(ribEntry, change, statementWeights));
+  EXPECT_TRUE(change.updatedRoutes.empty());
+  EXPECT_EQ(weightsBefore, ribEntry.getMultipathWeightedNexthops().get());
 }
 
 /**

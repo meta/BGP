@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
@@ -83,6 +84,17 @@ constexpr auto kRpChangeHistoryFilePath = "/dev/shm/rp_change_history.txt";
  * NOTE: FIB essentially is the  Loc-RIB of the BGP RFC, except that it also
  * has ECMP paths.
  */
+/*
+ * Result of RibBase::computePerRouteCteWeights() for one route. Kept for that
+ * route's path selection and passed to applyPerRouteCteWeights().
+ */
+struct PerRouteCteResult {
+  // Matching statement and nexthop weights; no statement name if none matched.
+  RouteAttributePolicy::StatementWeights statementWeights;
+  // Time spent computing the weights, added to the route's CTE time.
+  std::chrono::steady_clock::duration computeTime{0};
+};
+
 class RibBase : public BgpModuleBase, public MonitoredModule {
  public:
   /*
@@ -680,6 +692,19 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
       RibCounters& ribCounters,
       RibEntry& entry) noexcept;
 
+  /*
+   * Called by prepareFibProgramming for each route just before
+   * runBestPathSelection(). Returns the route's CTE statement and weights,
+   * with no statement if none matched or the VRF is not CTE capable. The
+   * caller keeps the result for this route only and passes it to
+   * applyPerRouteCteWeights().
+   */
+  virtual PerRouteCteResult computePerRouteCteWeights(
+      VrfId /*vrfId*/,
+      const RibEntry& /*entry*/) noexcept {
+    return {};
+  }
+
  protected:
   /**
    * Classify a selected best path into its eBGP / iBGP / confed-eBGP / local
@@ -825,7 +850,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   bgp::coro::MergeQueue<RibPolicyMessage> ribPolicyMsgQ_;
 
-  /* TODO: Move out of RibBase once applyCteRouteAttributes,
+  /* TODO: Move out of RibBase once applyPerRouteCteWeights,
      createTRibEntry, and thrift getters no longer access it from RibBase */
   std::unique_ptr<RouteAttributePolicy> routeAttributePolicy_{nullptr};
   /*
@@ -1103,10 +1128,14 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   void enqueueRibPolicyMsg(RibPolicyMessage msg) noexcept;
 
   /*
-   * Called by prepareFibProgramming for each route right after path selection.
-   * RibDC applies the route attribute policy to routes in the default VRF.
+   * Called by prepareFibProgramming for each route right after path selection,
+   * with the result of computePerRouteCteWeights() for the route. RibDC applies
+   * the route attribute policy to routes in the default VRF.
    */
-  virtual void applyCteRouteAttributes(RibVrf& /*vrf*/, RibEntry& /*entry*/) {}
+  virtual void applyPerRouteCteWeights(
+      RibVrf& /*vrf*/,
+      RibEntry& /*entry*/,
+      const PerRouteCteResult& /*cteResult*/) {}
 
   /**
    * Replace RibPolicy: save to disk, then trigger fib programming when there

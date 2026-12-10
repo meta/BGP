@@ -459,13 +459,15 @@ class RouteAttributeActions {
   /**
    * Map each nexthop of `route` to its matching weight action (index and
    * weight), over all its paths, selected or not. Nexthops with no matching
-   * action are left out. Does not change the route. updateAttribute() applies
-   * the result to the selected nexthops.
+   * action are left out. Does not change the route. Called before path
+   * selection. updateAttribute() applies the result to the selected
+   * nexthops.
    */
   NexthopWeights computeNexthopWeights(const RibEntry& route) const;
 
   /**
-   * Apply link bandwidth and UCMP weights from `nexthopWeights` to the route.
+   * Apply link bandwidth and UCMP weights from `nexthopWeights` to the route,
+   * after path selection.
    *
    * @returns boolean indicating if route is updated or not.
    */
@@ -710,24 +712,25 @@ class RouteAttributePolicy {
 
   /*
    * CTE weights are applied in two steps:
-   *  1. computeStatementWeights(): find the route's matching statement and
-   *     compute each nexthop's weight action, over all paths.
-   *  2. overwriteRouteAttributes(): apply those weights to the selected
-   *     nexthops, divided per action if configured.
+   *  1. computeStatementWeights(), before path selection: find the route's
+   *     matching statement and compute each nexthop's weight action, over all
+   *     paths.
+   *  2. overwriteRouteAttributes(), after path selection: apply those weights
+   *     to the selected nexthops, divided per action if configured.
    */
 
   /**
-   * Result of computeStatementWeights(). `statement` is nullptr if no active
-   * statement matches the route.
+   * Result of computeStatementWeights(). `statementName` is not set if no
+   * active statement matches the route.
    */
   struct StatementWeights {
-    const RouteAttributeStatement* statement{nullptr};
+    std::optional<std::string> statementName;
     RouteAttributeActions::NexthopWeights nexthopWeights;
   };
 
   /**
    * Find the route's matching statement and compute the weight action of
-   * each of the route's nexthops.
+   * each of the route's nexthops, before path selection.
    */
   StatementWeights computeStatementWeights(const RibEntry& route) const;
 
@@ -738,8 +741,19 @@ class RouteAttributePolicy {
    * Notice that only one matched statement will be applied. The controller
    * must ensure that each route would not match two statements.
    *
+   * @param statementWeights from this policy's computeStatementWeights(),
+   * before path selection. The statement is looked up by name.
    * @returns false if no statement matches (or matching statement expired),
    * otherwise returns true
+   */
+  bool overwriteRouteAttributes(
+      RibEntry& route,
+      RibChange& change,
+      const StatementWeights& statementWeights) const;
+
+  /**
+   * Same as above, computing the statement weights first. For callers outside
+   * path selection, such as tests and benchmarks.
    */
   bool overwriteRouteAttributes(RibEntry& route, RibChange& change) const;
 
@@ -847,9 +861,10 @@ class RouteAttributePolicy {
    * Find the active statement matching `route`: from matchCache_, or from
    * matchStatement() on a cache miss, caching the result.
    *
-   * @returns nullptr if no statement matches or the matching one expired.
+   * @returns statements_.end() if no statement matches or the matching one
+   * expired.
    */
-  const RouteAttributeStatement* FOLLY_NULLABLE
+  folly::F14NodeMap<std::string, RouteAttributeStatement>::const_iterator
   findMatchingStatement(const RibEntry& route) const;
 
   // unordered maps: statement name -> statement

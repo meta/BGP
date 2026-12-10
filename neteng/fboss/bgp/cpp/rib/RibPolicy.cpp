@@ -752,7 +752,7 @@ std::optional<std::string> RouteAttributePolicy::matchStatement(
   return std::nullopt;
 }
 
-const RouteAttributeStatement* FOLLY_NULLABLE
+folly::F14NodeMap<std::string, RouteAttributeStatement>::const_iterator
 RouteAttributePolicy::findMatchingStatement(const RibEntry& route) const {
   const auto& prefix = route.getPrefix();
 
@@ -767,7 +767,7 @@ RouteAttributePolicy::findMatchingStatement(const RibEntry& route) const {
        * valid (affected prefixes have their cache entries invalidated during
        * migration).
        */
-      return nullptr;
+      return statements_.end();
     }
     auto stmtIt = statements_.find(cachedItem->second->getStatementName());
     if (stmtIt == statements_.end() || !stmtIt->second.isActive()) {
@@ -777,9 +777,9 @@ RouteAttributePolicy::findMatchingStatement(const RibEntry& route) const {
        * statement-name set differs (contract violation); degrade gracefully
        * instead of throwing std::out_of_range.
        */
-      return nullptr;
+      return statements_.end();
     }
-    return &stmtIt->second;
+    return stmtIt;
   }
 
   // 2. Cache miss - use inverted index to find matched statement
@@ -788,19 +788,20 @@ RouteAttributePolicy::findMatchingStatement(const RibEntry& route) const {
   if (!matchedStmtName.has_value()) {
     // 3. No match - cache negative result
     matchCache_->emplace(prefix, std::nullopt);
-    return nullptr;
+    return statements_.end();
   }
   matchCache_->emplace(prefix, *matchedStmtName);
-  return &statements_.at(*matchedStmtName);
+  return statements_.find(*matchedStmtName);
 }
 
 RouteAttributePolicy::StatementWeights
 RouteAttributePolicy::computeStatementWeights(const RibEntry& route) const {
   StatementWeights statementWeights;
-  statementWeights.statement = findMatchingStatement(route);
-  if (statementWeights.statement != nullptr) {
+  const auto stmtIt = findMatchingStatement(route);
+  if (stmtIt != statements_.end()) {
+    statementWeights.statementName = stmtIt->first;
     statementWeights.nexthopWeights =
-        statementWeights.statement->computeNexthopWeights(route);
+        stmtIt->second.computeNexthopWeights(route);
   }
   return statementWeights;
 }
@@ -808,12 +809,22 @@ RouteAttributePolicy::computeStatementWeights(const RibEntry& route) const {
 bool RouteAttributePolicy::overwriteRouteAttributes(
     RibEntry& route,
     RouteAttributePolicy::RibChange& change) const {
-  const auto statementWeights = computeStatementWeights(route);
-  const auto* stmt = statementWeights.statement;
-  if (stmt == nullptr) {
+  return overwriteRouteAttributes(
+      route, change, computeStatementWeights(route));
+}
+
+bool RouteAttributePolicy::overwriteRouteAttributes(
+    RibEntry& route,
+    RouteAttributePolicy::RibChange& change,
+    const StatementWeights& statementWeights) const {
+  if (!statementWeights.statementName.has_value()) {
     return false;
   }
-  if (stmt->updateAttribute(route, statementWeights.nexthopWeights)) {
+  const auto stmtIt = statements_.find(*statementWeights.statementName);
+  if (stmtIt == statements_.end()) {
+    return false;
+  }
+  if (stmtIt->second.updateAttribute(route, statementWeights.nexthopWeights)) {
     const auto& prefix = route.getPrefix();
     change.updatedRoutes.emplace(prefix);
     XLOGF(

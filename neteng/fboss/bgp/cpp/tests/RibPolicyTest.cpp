@@ -4136,6 +4136,84 @@ TEST(RibPolicyTest, DivideWeightsOnlyAmongSelectedNexthops) {
           std::make_pair(kV4Nexthop1, 5), std::make_pair(kV4Nexthop2, 5)));
 }
 
+namespace {
+
+constexpr int32_t kStmtCommAsn = 100;
+constexpr int32_t kStmtCommValue = 200;
+constexpr int32_t kZeroActionCommValue = 300;
+constexpr int32_t kPositiveActionCommValue = 400;
+
+TBgpPathMatcher pathMatcherForCommunity(int32_t value) {
+  TBgpPathMatcher tMatcher;
+  tMatcher.community_list() = createTCommunityListMatch(
+      {createTBgpCommunityMatch(kStmtCommAsn, value)},
+      routing_policy::BooleanOperator::AND);
+  return tMatcher;
+}
+
+TNextHopWeightAction weightActionForCommunity(int32_t value, int32_t weight) {
+  TNextHopWeightAction action;
+  action.path_matchers()->push_back(pathMatcherForCommunity(value));
+  action.weight() = weight;
+  return action;
+}
+
+TRibPolicy zeroWeightPolicy(
+    const std::vector<TNextHopWeightAction>& weightActions,
+    bool allowZeroWeightPruning = true) {
+  TRouteAttributeUcmpAction ucmpAction;
+  for (const auto& action : weightActions) {
+    ucmpAction.nexthop_weight_actions()->push_back(action);
+  }
+  ucmpAction.allow_zero_weight_pruning() = allowZeroWeightPruning;
+
+  TRouteAttributeActions actions;
+  actions.set_ucmp_weights() = std::move(ucmpAction);
+
+  TRouteAttributeStatement stmt;
+  stmt.matcher() = createTRibRouteMatcher(
+      {},
+      createTCommunityListMatch(
+          {createTBgpCommunityMatch(kStmtCommAsn, kStmtCommValue)},
+          routing_policy::BooleanOperator::AND));
+  stmt.actions() = std::move(actions);
+
+  TRouteAttributePolicy raPolicy;
+  raPolicy.statements()->emplace("vip-stmt", std::move(stmt));
+
+  TRibPolicy tPolicy;
+  tPolicy.route_attribute_policy() = std::move(raPolicy);
+  return tPolicy;
+}
+
+} // namespace
+
+// Test allow_zero_weight_pruning survives toThrift() and triggers re-eval.
+TEST(RibPolicyTest, ZeroWeightPruningFlagRoundTripsAndTriggersReEvaluation) {
+  const std::vector<TNextHopWeightAction> weightActions{
+      weightActionForCommunity(kZeroActionCommValue, 0),
+      weightActionForCommunity(kPositiveActionCommValue, 10)};
+  auto tAllowed = zeroWeightPolicy(weightActions);
+  auto tNotAllowed =
+      zeroWeightPolicy(weightActions, /*allowZeroWeightPruning=*/false);
+  const RouteAttributeStatement allowed{
+      tAllowed.route_attribute_policy()->statements()->at("vip-stmt")};
+  const RouteAttributeStatement notAllowed{
+      tNotAllowed.route_attribute_policy()->statements()->at("vip-stmt")};
+
+  EXPECT_TRUE(allowed.allowsZeroWeightPruning());
+  EXPECT_FALSE(notAllowed.allowsZeroWeightPruning());
+  EXPECT_TRUE(*allowed.toThrift()
+                   .actions()
+                   ->set_ucmp_weights()
+                   ->allow_zero_weight_pruning());
+
+  const auto reEval = notAllowed.needsReEvaluation(allowed);
+  EXPECT_TRUE(reEval.changed);
+  EXPECT_TRUE(reEval.needsReEval);
+  EXPECT_FALSE(reEval.matcherChanged);
+}
+
 // Test Next-hop weight action.
 TEST(RibPolicyTest, NextHopWeightActionTest) {
   TNextHopWeightAction tNexthopWeightAction;

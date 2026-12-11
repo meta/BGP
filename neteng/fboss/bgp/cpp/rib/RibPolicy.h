@@ -474,6 +474,14 @@ class RouteAttributeActions {
   bool updateAttribute(RibEntry& route, const NexthopWeights& nexthopWeights)
       const;
 
+  /**
+   * Whether a weight of 0 may prune a nexthop: allow_zero_weight_pruning is
+   * set and strict match, which would fall back to ECMP, is off.
+   */
+  bool allowsZeroWeightPruning() const {
+    return allowZeroWeightPruning_.value_or(false) && !strictMatchNexthops_;
+  }
+
   void moveWeightIndex(const RouteAttributeActions& other) const {
     std::swap(weightIndex_, other.weightIndex_);
   }
@@ -548,6 +556,9 @@ class RouteAttributeActions {
    *   configured weight.
    */
   std::optional<bool> divideWeightsByMatchingPathCount_;
+
+  // allow_zero_weight_pruning as set, kept so toThrift() returns it unchanged.
+  std::optional<bool> allowZeroWeightPruning_;
 
   /*
    * Inverted index: path attrs -> first matching action (MatchedWeight) or
@@ -666,6 +677,10 @@ class RouteAttributeStatement {
 
   bool prefixMatches(const folly::CIDRNetwork& prefix) const {
     return matcher_.prefixMatches(prefix);
+  }
+
+  bool allowsZeroWeightPruning() const {
+    return actions_.allowsZeroWeightPruning();
   }
 
   void moveWeightIndex(const RouteAttributeStatement& other) const {

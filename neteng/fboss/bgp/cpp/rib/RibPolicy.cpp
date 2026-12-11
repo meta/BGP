@@ -407,7 +407,12 @@ RouteAttributeActions::RouteAttributeActions(
               ? actions.set_ucmp_weights()
                     ->divide_weights_by_matching_path_count()
                     .to_optional()
-              : std::nullopt} {
+              : std::nullopt},
+      allowZeroWeightPruning_{
+          actions.set_ucmp_weights() ? actions.set_ucmp_weights()
+                                           ->allow_zero_weight_pruning()
+                                           .to_optional()
+                                     : std::nullopt} {
   if (!linkBandwidth_ && nextHopWeightActions_.empty()) {
     throw BgpError("Empty route attribute action");
   }
@@ -435,6 +440,8 @@ TRouteAttributeActions RouteAttributeActions::toThrift() const {
         strictMatchNexthops_;
     tSetUcmpWeights.divide_weights_by_matching_path_count().from_optional(
         divideWeightsByMatchingPathCount_);
+    tSetUcmpWeights.allow_zero_weight_pruning().from_optional(
+        allowZeroWeightPruning_);
     actions.set_ucmp_weights() = std::move(tSetUcmpWeights);
   }
 

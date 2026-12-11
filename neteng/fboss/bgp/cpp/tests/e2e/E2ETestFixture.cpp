@@ -1027,6 +1027,18 @@ std::map<folly::IPAddress, uint32_t> E2ETestFixture::getWeightedNexthops(
 
 // ==================== COMPONENT LIFECYCLE ====================
 
+E2ETestFixture::E2ETestFixture() {
+  /*
+   * The GR state file defaults to a fixed path that every bgp test process on
+   * the host shares (/dev/shm/bgp_gr_state.txt). At startup, PeerManagerBase
+   * waits for EoR only from the peers that a valid file lists. A file that
+   * another test saved a short time before can make initialization skip the
+   * egress EoR wait. Give each fixture its own file, so that each test starts
+   * without GR state unless it saves its own.
+   */
+  FLAGS_gr_state_file = (grStateDir_.path() / "gr_state.txt").string();
+}
+
 void E2ETestFixture::TearDown() {
   XLOG(INFO, "=== TearDown starting ===");
 

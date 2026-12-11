@@ -297,6 +297,8 @@ inline const BgpPeerSpec kDefaultPeerSpec5_AddPath = {
  */
 class E2ETestFixture : public ::testing::Test {
  protected:
+  E2ETestFixture();
+
   // Clean up all components
   void TearDown() override;
 
@@ -1602,6 +1604,12 @@ class E2ETestFixture : public ::testing::Test {
    * dies. See createRib() for why the default paths cannot be used.
    */
   folly::test::TemporaryDirectory ribPolicyDir_{"bgp_e2e_rp"};
+
+  /*
+   * Owns this fixture's GR state file, and removes it when the fixture dies.
+   * See the constructor for why the default path cannot be used.
+   */
+  folly::test::TemporaryDirectory grStateDir_{"bgp_e2e_gr"};
 
   // Dynamically added peers (via addPeer)
   std::vector<thrift::BgpPeer> peers_;

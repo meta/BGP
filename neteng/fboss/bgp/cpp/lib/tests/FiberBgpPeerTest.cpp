@@ -3846,7 +3846,7 @@ TEST_F(FiberBgpPeerFixture, SocketSendLoopYieldTest) {
           facebook::bgp::PeerStats::kMessagesSentKeepAlive);
 
       while (true) {
-        facebook::fb303::ThreadCachedServiceData::get()->publishStats();
+        facebook::fb303::ThreadCachedServiceData::getRef().publishStats();
         auto counters = facebook::fb303::ThreadCachedServiceData::getShared();
 
         if (counters->hasCounter(key)) {

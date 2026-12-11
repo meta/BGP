@@ -580,15 +580,6 @@ bool RouteAttributeActions::updateUcmpWeight(
   }
 
   /*
-   * If strict match mode is specified and route's next-hops are not matching
-   * bail out.
-   */
-  if (strictMatchNexthops_ &&
-      (routeNexthops.get()->size() != nextHopWeightActions_.size())) {
-    return false;
-  }
-
-  /*
    * All selected nexthops must have a weight. If one is not matched by the
    * policy, abort ucmp for the route.
    */
@@ -606,6 +597,16 @@ bool RouteAttributeActions::updateUcmpWeight(
   std::vector<int> matchingPathCount(nextHopWeightActions_.size(), 0);
   for (const auto& [nh, _] : *routeNexthops) {
     matchingPathCount.at(nexthopWeights.at(nh).actionIndex)++;
+  }
+
+  /*
+   * If strict match mode is specified, each action must match a selected
+   * nexthop. If one does not, abort ucmp for the route.
+   */
+  if (strictMatchNexthops_ &&
+      std::ranges::any_of(
+          matchingPathCount, [](int count) { return count == 0; })) {
+    return false;
   }
 
   // Assign the policy weights to the route.

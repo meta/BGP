@@ -671,9 +671,9 @@ TEST_F(RibPolicyIndexTest, UcmpDivideWeightsByMatchingPathCount) {
 
 /*
  * WEIGHTS: Strict match flag (apply_all_actions_or_fallback_to_ecmp=true)
- * bails when multipath count != action count
+ * applies weights when one action matches more than one nexthop
  */
-TEST_F(RibPolicyIndexTest, UcmpStrictMatchFlag) {
+TEST_F(RibPolicyIndexTest, UcmpStrictMatchFewerActionsThanNexthops) {
   auto prefix = folly::IPAddress::createNetwork("1.1.1.0/24");
 
   auto nh1 = folly::IPAddress("10.0.0.1");
@@ -724,10 +724,83 @@ TEST_F(RibPolicyIndexTest, UcmpStrictMatchFlag) {
 
   auto weights = entry.getMultipathWeightedNexthops();
   ASSERT_NE(nullptr, weights);
-  EXPECT_EQ(2, weights->size());
-  // Strict match fails (2 nexthops, 1 action), weights unchanged from seed
-  EXPECT_EQ(3, weights->at(nh1));
-  EXPECT_EQ(7, weights->at(nh2));
+  // Both nexthops match the single action, so both get its weight
+  const WeightedNexthopMap expected{{nh1, 100}, {nh2, 100}};
+  EXPECT_EQ(expected, *weights);
+}
+
+/*
+ * WEIGHTS: Strict match flag (apply_all_actions_or_fallback_to_ecmp=true)
+ * bails when an action matches no nexthop, even if the nexthop count equals
+ * the action count
+ */
+TEST_F(RibPolicyIndexTest, UcmpStrictMatchUnmatchedAction) {
+  auto prefix = folly::IPAddress::createNetwork("1.1.1.0/24");
+
+  auto nh1 = folly::IPAddress("10.0.0.1");
+  auto nh2 = folly::IPAddress("10.0.0.2");
+
+  // Both paths match action 1; no path matches action 2
+  auto comm1 = std::make_pair<uint16_t, uint16_t>(100, 1);
+  auto path1 = buildPathWithCommunitiesAndNexthop({comm1}, nh1);
+  auto path2 = buildPathWithCommunitiesAndNexthop({comm1}, nh2);
+  auto entry = createRibEntryWithPaths(prefix, {path1, path2});
+
+  // Seed 2 nexthops, and we'll have 2 actions
+  WeightedNexthopMap seed{{nh1, 3}, {nh2, 7}};
+  entry.overrideWeightedNexthops(seed);
+
+  TRibRouteMatcher routeMatcher = createTRibRouteMatcher({prefix});
+
+  // Action 1 (index 0): community 100:1 -> weight 10
+  TBgpPathMatcher pathMatcher1;
+  TBgpCommunityMatch communityMatch1 = createTBgpCommunityMatch(
+      100, 1, routing_policy::MatchValueLogicOperator::EQUAL);
+  TCommunityListMatch communityList1 = createTCommunityListMatch(
+      {communityMatch1}, routing_policy::BooleanOperator::OR);
+  pathMatcher1.community_list() = communityList1;
+
+  TNextHopWeightAction weightAction1;
+  weightAction1.path_matchers() = {pathMatcher1};
+  weightAction1.weight() = 10;
+
+  // Action 2 (index 1): community 100:2 -> weight 20
+  TBgpPathMatcher pathMatcher2;
+  TBgpCommunityMatch communityMatch2 = createTBgpCommunityMatch(
+      100, 2, routing_policy::MatchValueLogicOperator::EQUAL);
+  TCommunityListMatch communityList2 = createTCommunityListMatch(
+      {communityMatch2}, routing_policy::BooleanOperator::OR);
+  pathMatcher2.community_list() = communityList2;
+
+  TNextHopWeightAction weightAction2;
+  weightAction2.path_matchers() = {pathMatcher2};
+  weightAction2.weight() = 20;
+
+  TRouteAttributeUcmpAction ucmpAction;
+  ucmpAction.nexthop_weight_actions() = {weightAction1, weightAction2};
+  ucmpAction.apply_all_actions_or_fallback_to_ecmp() = true; // strict
+
+  TRouteAttributeActions actions;
+  actions.set_ucmp_weights() = ucmpAction;
+
+  TRouteAttributeStatement stmt;
+  stmt.matcher() = routeMatcher;
+  stmt.actions() = actions;
+
+  TRouteAttributePolicy policy;
+  policy.statements()->emplace("stmt1", stmt);
+
+  RouteAttributePolicy raPolicy(policy);
+  RouteAttributePolicy::RibChange change;
+
+  bool result = raPolicy.overwriteRouteAttributes(entry, change);
+  EXPECT_TRUE(result);
+
+  auto weights = entry.getMultipathWeightedNexthops();
+  ASSERT_NE(nullptr, weights);
+  // Action 2 matches no nexthop, so weights are unchanged from seed
+  const WeightedNexthopMap expected{{nh1, 3}, {nh2, 7}};
+  EXPECT_EQ(expected, *weights);
 }
 
 /*

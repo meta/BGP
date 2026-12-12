@@ -260,7 +260,7 @@
 #include <folly/coro/BlockingWait.h>
 #include <folly/io/async/EventBase.h>
 #include <folly/logging/LoggerDB.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 
 #include <fb303/ThreadCachedServiceData.h>
 #include "fboss/agent/Constants.h"

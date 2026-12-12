@@ -20,7 +20,7 @@
 
 #include <folly/fibers/FiberManagerMap.h>
 #include <folly/io/async/EventBaseManager.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 
 #include <neteng/fboss/bgp/cpp/config/ConfigStructs.h>
 #include <neteng/fboss/bgp/cpp/lib/fibers/FiberBgpPeerManager.h>

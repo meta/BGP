@@ -31,7 +31,7 @@
 #include <folly/io/async/ScopedEventBaseThread.h>
 #include <folly/logging/LogMessage.h>
 #include <folly/logging/LoggerDB.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 #include <folly/synchronization/Baton.h>
 #include <folly/test/JsonTestUtil.h>
 #include <folly/testing/TestUtil.h>

@@ -256,7 +256,7 @@
 #include <folly/executors/ManualExecutor.h>
 #include <folly/fibers/FiberManagerMap.h>
 #include <folly/logging/LoggerDB.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 #include <folly/logging/xlog.h>
 #include <folly/synchronization/Baton.h>
 #include "neteng/fboss/bgp/cpp/tests/RetryUtils.h"

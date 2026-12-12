@@ -21,7 +21,7 @@
 #include <algorithm>
 
 #include <folly/Overload.h>
-#include <folly/logging/test/TestLogHandler.h>
+#include <folly/logging/testing/TestLogHandler.h>
 #include <folly/logging/xlog.h>
 
 #include <fb303/ThreadCachedServiceData.h>

@@ -207,9 +207,6 @@
   FRIEND_TEST(RibAllocatedPathIdFixture, MultipathDeltaWithdrawalSpansChunks); \
   FRIEND_TEST(                                                                 \
       RibAllocatedPathIdFixture,                                               \
-      MultipathDeltaReannouncesPathsKeptAfterFullWithdrawal);                  \
-  FRIEND_TEST(                                                                 \
-      RibAllocatedPathIdFixture,                                               \
       MultipathDeltaPartialDrainChangeReannouncesAllPaths);                    \
   FRIEND_TEST(                                                                 \
       RibAllocatedPathIdFixture,                                               \
@@ -4819,122 +4816,6 @@ TEST_F(RibAllocatedPathIdFixture, MultipathDeltaWithdrawalSpansChunks) {
   // The remaining path is unchanged, so it is not re-announced.
   EXPECT_TRUE(announcementAddPath.addPathEntries.empty());
   EXPECT_EQ(0, ribOutQ_.size());
-}
-
-/*
- * With RIB allocated path IDs, a relaxed min aggregate LBW policy withdraws the
- * prefix but keeps its multipaths in the RibEntry (and in FIB). When the best
- * path returns, the kept multipaths are announced again, together with the new
- * one, instead of being skipped as unchanged.
- */
-TEST_F(
-    RibAllocatedPathIdFixture,
-    MultipathDeltaReannouncesPathsKeptAfterFullWithdrawal) {
-  auto fibFuture = fib_->getFibProgramFuture();
-  sendInitialPathComputation();
-  fibFuture.wait();
-  rib_->setFibBatchTime(milliseconds(2));
-  WITH_RETRIES({ ASSERT_EVENTUALLY_EQ(ribOutQ_.size(), 2); });
-  REPEAT_N(2, folly::coro::blockingWait(ribOutQ_.pop()));
-
-  // Pop ribOutQ_ messages until one matches pred.
-  auto popUntil = [&](const std::function<bool(const RibOutPayload&)>& pred)
-      -> std::optional<RibOutPayload> {
-    for (int i = 0; i < 500; i++) {
-      WITH_RETRIES({ EXPECT_EVENTUALLY_GE(ribOutQ_.size(), 1); });
-      if (ribOutQ_.size() == 0) {
-        return std::nullopt;
-      }
-      auto msg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-      if (pred(msg)) {
-        return msg;
-      }
-    }
-    return std::nullopt;
-  };
-  auto multipathIds = [&](bool advertised) {
-    std::set<uint32_t> pathIds;
-    rib_->evb_.runInEventBaseThreadAndWait([&]() {
-      auto it = rib_->defaultVrf_.ribEntries().find(kV4Prefix1);
-      if (it == rib_->defaultVrf_.ribEntries().end()) {
-        return;
-      }
-      for (const auto& [pathId, _] : advertised
-               ? it->second.getAdvertisedMultipaths()
-               : it->second.getMultipaths()) {
-        pathIds.insert(pathId);
-      }
-    });
-    return pathIds;
-  };
-
-  /* Two multipaths with 10G LBW each are advertised. */
-  auto prefixBatch = PrefixPathIds{{kV4Prefix1, kDefaultPathID}};
-  auto attrs1 =
-      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
-  attrs1->setNexthop(kV4Nexthop1);
-  attrs1->setNonTransitiveLbwExtCommunity(kLocalAs1, kLbw10G);
-  attrs1->publish();
-  auto attrs2 =
-      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
-  attrs2->setNexthop(kV4Nexthop2);
-  attrs2->setNonTransitiveLbwExtCommunity(kLocalAs1, kLbw10G);
-  attrs2->publish();
-  sendAnnouncement(prefixBatch, eBgpPeer1_, attrs1);
-  sendAnnouncement(prefixBatch, eBgpPeer2_, attrs2);
-  WITH_RETRIES({ ASSERT_EVENTUALLY_EQ(2, multipathIds(true).size()); });
-  const auto keptPathIds = multipathIds(true);
-
-  /*
-   * A min aggregate LBW of 25G, relaxed and without drain, withdraws the
-   * prefix (20G) but keeps both multipaths.
-   */
-  TPathSelector tPathSelector;
-  tPathSelector.bgp_min_aggregate_lbw_bps() =
-      static_cast<int64_t>(25 * BpsPerGBps);
-  tPathSelector.relax_bgp_min_aggregate_lbw_bps() = true;
-  auto ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  sendPathSelectionPolicySet(
-      createTPathSelectionPolicyWithPathSelector({kV4Prefix1}, tPathSelector));
-  rib_->waitForPathSelectionPolicyUpdate();
-  ribFuture.wait();
-  auto withdrawalMsg = popUntil([](const RibOutPayload& msg) {
-    const auto* withdrawal = std::get_if<RibOutWithdrawal>(&msg);
-    return withdrawal && !withdrawal->addPathEntries.empty();
-  });
-  ASSERT_TRUE(withdrawalMsg.has_value());
-  std::set<uint32_t> withdrawnPathIds;
-  for (const auto& wd :
-       std::get<RibOutWithdrawal>(*withdrawalMsg).addPathEntries) {
-    withdrawnPathIds.insert(wd.pathIdToSend);
-  }
-  EXPECT_EQ(keptPathIds, withdrawnPathIds);
-  EXPECT_EQ(keptPathIds, multipathIds(false));
-  EXPECT_TRUE(multipathIds(true).empty());
-
-  /* A third 10G path satisfies the policy (30G), so the best path returns. */
-  auto attrs3 =
-      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
-  attrs3->setNexthop(kV4Nexthop3);
-  attrs3->setNonTransitiveLbwExtCommunity(kLocalAs1, kLbw10G);
-  attrs3->publish();
-  sendAnnouncement(prefixBatch, eBgpPeer3_, attrs3);
-  auto announcementMsg = popUntil([](const RibOutPayload& msg) {
-    const auto* announcement = std::get_if<RibOutAnnouncement>(&msg);
-    return announcement && !announcement->addPathEntries.empty();
-  });
-  ASSERT_TRUE(announcementMsg.has_value());
-  std::set<uint32_t> announcedPathIds;
-  for (const auto& addPathEntry :
-       std::get<RibOutAnnouncement>(*announcementMsg).addPathEntries) {
-    announcedPathIds.insert(addPathEntry.pathIdToSend);
-  }
-  const auto expectedPathIds = multipathIds(false);
-  ASSERT_EQ(3, expectedPathIds.size());
-  EXPECT_EQ(expectedPathIds, announcedPathIds);
-  for (const auto pathId : keptPathIds) {
-    EXPECT_TRUE(announcedPathIds.contains(pathId)) << "path ID " << pathId;
-  }
 }
 
 /*

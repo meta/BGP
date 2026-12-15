@@ -30,7 +30,6 @@
       RibFixtureAddPathTestSuite,                                              \
       PathSelectionRollOutBackTestRelaxDefaultMNH);                            \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionRollOutBackTest);       \
-  FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsRelaxTest); \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest);      \
   FRIEND_TEST(                                                                 \
       RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsMissingLbwTest);    \
@@ -62,7 +61,6 @@
       RibFixtureAddPathTestSuite,                                              \
       PathSelectionRollOutBackTestRelaxDefaultMNH);                            \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionRollOutBackTest);       \
-  FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsRelaxTest); \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest);      \
   FRIEND_TEST(                                                                 \
       RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsMissingLbwTest);    \
@@ -887,219 +885,6 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionRollOutBackTest) {
   EXPECT_EQ(1, rib_->fibItems.size());
 }
 
-/*
- * Test min aggregate link bandwidth with relax mode enabled.
- * When aggregate LBW is below threshold:
- * - Routes should still be installed to FIB (keeping it warm)
- * - Routes should not be announced to peers
- */
-TEST_P(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsRelaxTest) {
-  rib_->setFibBatchTime(std::chrono::milliseconds(2));
-
-  nettools::bgplib::BgpAttrCommunitiesC communities;
-  communities.emplace_back(200, 666);
-  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
-  /*
-   * Set min aggregate LBW threshold to 30 Gbps with relax mode enabled
-   * Using nullopt for min nexthop params, 30 Gbps threshold, relax=true
-   */
-  auto tPathSelector = createTPathSlectorWithOneMatcher(
-      tMatcher,
-      std::nullopt, // criteriaMinNextHop
-      std::nullopt, // defaultMinNextHop
-      static_cast<int64_t>(30 * BpsPerGBps), // 30 Gbps threshold
-      true); // relaxMinAggLbwbps
-
-  /*
-   * CPS roll out case:
-   * - start with empty FIB
-   */
-  auto ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  sendInitialPathComputation();
-  ribFuture.wait();
-
-  {
-    // Message marker for start of initial announcements
-    auto eorMsg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-    ASSERT_TRUE(std::holds_alternative<RibInitialAnnouncementStart>(eorMsg));
-
-    // Initial RibOutAnnouncements
-    auto msg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-    ASSERT_TRUE(std::holds_alternative<RibOutAnnouncement>(msg));
-    auto announcement = std::get<RibOutAnnouncement>(msg);
-    EXPECT_TRUE(announcement.entries.empty());
-    EXPECT_TRUE(announcement.sendWithEoR);
-    EXPECT_TRUE(announcement.initialDump);
-  }
-
-  // - inject path selector with min agg LBW 30 Gbps
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-
-  // send rib policy over
-  sendPathSelectionPolicySet(
-      createTPathSelectionPolicyWithPathSelector({kV6Prefix1}, tPathSelector));
-  rib_->waitForPathSelectionPolicyUpdate();
-  ribFuture.wait();
-
-  // Nothing is programmed to FIB yet
-  EXPECT_EQ(0, rib_->fibItems.size());
-
-  /*
-   * - got route with 2 nexthops, each with 10 Gbps LBW (total 20 Gbps < 30 Gbps
-   * threshold) -> expect route in FIB but no announcement (relax mode)
-   */
-  auto attr =
-      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(2, 1, 0, 2));
-  attr->setNexthop(kV4Nexthop1);
-  attr->setNonTransitiveLbwExtCommunity(kLocalAs1, kLbw10G);
-  attr->publish();
-
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  auto prefixBatch = PrefixPathIds{{kV6Prefix1, kDefaultPathID}};
-  sendAnnouncement(prefixBatch, eBgpPeer1_, attr);
-  sendAnnouncement(prefixBatch, eBgpPeer2_, attr);
-  ribFuture.wait();
-
-  const auto& ribEntryIter = rib_->defaultVrf_.ribEntries().find(kV6Prefix1);
-  EXPECT_NE(rib_->defaultVrf_.ribEntries().end(), ribEntryIter);
-  const auto& ribEntry = ribEntryIter->second;
-
-  // two paths
-  EXPECT_EQ(2, ribEntry.getMultipaths().size());
-
-  // one route in FIB (relax mode keeps FIB warm)
-  EXPECT_EQ(1, rib_->fibItems.size());
-
-  // Expect no announcement (aggregate LBW 20 Gbps < 30 Gbps threshold)
-  EXPECT_TRUE(ribOutQ_.empty());
-
-  /*
-   * - same route got updated with 1 more nexthop with 10 Gbps LBW
-   * (total 30 Gbps >= 30 Gbps threshold) -> expect announcement
-   */
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  sendAnnouncement(prefixBatch, eBgpPeer3_, attr);
-  ribFuture.wait();
-
-  // rib reflects # of paths
-  EXPECT_EQ(3, ribEntry.getMultipaths().size());
-
-  // expect announcement to peers
-  {
-    auto msg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-    ASSERT_TRUE(std::holds_alternative<RibOutAnnouncement>(msg));
-    auto announcement = std::get<RibOutAnnouncement>(msg);
-    ASSERT_EQ(1, announcement.entries.size());
-    EXPECT_EQ(kDefaultPathID, announcement.entries[0].pathIdToSend);
-  }
-
-  // - same route dropped 1 nexthop -> expect withdrawal from peers
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  sendWithdrawal(prefixBatch, eBgpPeer3_);
-  ribFuture.wait();
-
-  // back to two paths
-  EXPECT_EQ(2, ribEntry.getMultipaths().size());
-
-  // Expect withdrawal from peers
-  {
-    auto msg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-    ASSERT_TRUE(std::holds_alternative<RibOutWithdrawal>(msg));
-    auto withdrawal = std::get<RibOutWithdrawal>(msg);
-    ASSERT_EQ(1, withdrawal.entries.size());
-    EXPECT_EQ(kDefaultPathID, withdrawal.entries[0].pathIdToSend);
-  }
-
-  // FIB should still have the route (relax mode)
-  EXPECT_EQ(1, rib_->fibItems.size());
-
-  /*
-   * CPS roll back case:
-   * - clear rib-policy -> expect announcement to peers
-   */
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  rib_->clearRibPolicy();
-  rib_->waitForRibPolicyClear();
-  ribFuture.wait();
-
-  // The rib policy no longer exists
-  EXPECT_EQ(2, ribEntry.getMultipaths().size());
-
-  // The route is still installed to fib
-  EXPECT_EQ(1, rib_->fibItems.size());
-
-  // expect announcement to peers since policy is cleared
-  {
-    auto msg = folly::coro::blockingWait(ribOutQ_.pop()).payload;
-    ASSERT_TRUE(std::holds_alternative<RibOutAnnouncement>(msg));
-  }
-}
-
-TEST_P(RibFibOutPresenceTest, RelaxedLbwFinalWithdrawalProgramsFibDelete) {
-  rib_->setFibBatchTime(std::chrono::milliseconds(2));
-
-  const auto matcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
-  const auto pathSelector = createTPathSlectorWithOneMatcher(
-      matcher,
-      std::nullopt,
-      std::nullopt,
-      static_cast<int64_t>(30 * BpsPerGBps),
-      true);
-
-  auto ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  auto fibFuture = fib_->getFibProgramFuture();
-  sendInitialPathComputation();
-  ribFuture.wait();
-  fibFuture.wait();
-
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  sendPathSelectionPolicySet(
-      createTPathSelectionPolicyWithPathSelector({kV6Prefix1}, pathSelector));
-  rib_->waitForPathSelectionPolicyUpdate();
-  ribFuture.wait();
-
-  auto path =
-      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(2, 1, 0, 2));
-  path->setNexthop(kV4Nexthop1);
-  path->setNonTransitiveLbwExtCommunity(kLocalAs1, kLbw10G);
-  path->publish();
-  const auto prefixBatch = PrefixPathIds{{kV6Prefix1, kDefaultPathID}};
-
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  fibFuture = fib_->getFibProgramFuture();
-  sendAnnouncement(prefixBatch, eBgpPeer1_, path);
-  sendAnnouncement(prefixBatch, eBgpPeer2_, path);
-  ribFuture.wait();
-  fibFuture.wait();
-
-  EXPECT_EQ(nullptr, rib_->getBestPath(kV6Prefix1));
-  EXPECT_EQ(2, rib_->getMultipath(kV6Prefix1).size());
-  ASSERT_EQ(1, rib_->fibItems.size());
-  ASSERT_TRUE(rib_->fibItems.contains(kV6Prefix1));
-  ASSERT_NE(
-      nullptr, rib_->fibItems.at(kV6Prefix1).getMultipathWeightedNexthops());
-
-  ribFuture = rib_->getRibPrepareFibProgrammingFuture();
-  fibFuture = fib_->getFibProgramFuture();
-  sendWithdrawal(prefixBatch, eBgpPeer1_);
-  sendWithdrawal(prefixBatch, eBgpPeer2_);
-  ribFuture.wait();
-
-  ASSERT_EQ(1, rib_->fibItems.size());
-  ASSERT_TRUE(rib_->fibItems.contains(kV6Prefix1));
-  EXPECT_EQ(
-      nullptr, rib_->fibItems.at(kV6Prefix1).getMultipathWeightedNexthops());
-
-  fibFuture.wait();
-  WITH_RETRIES({
-    EXPECT_EVENTUALLY_TRUE(
-        rib_->getRibEntryForPrefix(
-                std::make_unique<std::string>(
-                    folly::IPAddress::networkToString(kV6Prefix1)))
-            .empty());
-  });
-}
-
 TEST_P(
     RibFibOutPresenceTest,
     FinalWithdrawalWithoutPriorFibOutErasesImmediately) {
@@ -1190,8 +975,7 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest) {
       tMatcher,
       std::nullopt, // criteriaMinNextHop
       std::nullopt, // defaultMinNextHop
-      static_cast<int64_t>(30 * BpsPerGBps), // 30 Gbps threshold
-      false); // relaxMinAggLbwbps = false
+      static_cast<int64_t>(30 * BpsPerGBps)); // 30 Gbps threshold
 
   /*
    * CPS roll out case:
@@ -1321,8 +1105,7 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsMissingLbwTest) {
       tMatcher,
       std::nullopt, // criteriaMinNextHop
       std::nullopt, // defaultMinNextHop
-      static_cast<int64_t>(30 * BpsPerGBps), // 30 Gbps threshold
-      false); // relaxMinAggLbwbps = false
+      static_cast<int64_t>(30 * BpsPerGBps)); // 30 Gbps threshold
 
   /*
    * CPS roll out case:

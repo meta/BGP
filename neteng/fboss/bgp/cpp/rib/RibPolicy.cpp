@@ -163,8 +163,8 @@ bool PathSelector::operator==(const PathSelector& other) const {
   return bgpNativeMinNexthop_ == other.bgpNativeMinNexthop_ &&
       drainOnMinCapacityThresholdViolation_ ==
       other.drainOnMinCapacityThresholdViolation_ &&
-      bgpNativeMinAggLbwbps_ == other.bgpNativeMinAggLbwbps_ &&
-      relaxBgpNativeMinAggLbwbps_ == other.relaxBgpNativeMinAggLbwbps_;
+      drainOnMinNexthopViolation_ == other.drainOnMinNexthopViolation_ &&
+      bgpNativeMinAggLbwbps_ == other.bgpNativeMinAggLbwbps_;
 }
 
 TPathSelector PathSelector::toThrift() const {
@@ -180,17 +180,17 @@ TPathSelector PathSelector::toThrift() const {
   }
 
   if (drainOnMinCapacityThresholdViolation_) {
-    tPathSelector.drain_on_min_nexthop_violation() =
+    tPathSelector.drain_on_min_capacity_threshold_violation() =
         *drainOnMinCapacityThresholdViolation_;
+  }
+
+  if (drainOnMinNexthopViolation_) {
+    tPathSelector.drain_on_min_nexthop_violation() =
+        *drainOnMinNexthopViolation_;
   }
 
   if (bgpNativeMinAggLbwbps_) {
     tPathSelector.bgp_min_aggregate_lbw_bps() = *bgpNativeMinAggLbwbps_;
-  }
-
-  if (relaxBgpNativeMinAggLbwbps_) {
-    tPathSelector.relax_bgp_min_aggregate_lbw_bps() =
-        *relaxBgpNativeMinAggLbwbps_;
   }
 
   return tPathSelector;
@@ -257,8 +257,7 @@ PathSelector::overrideMultipathSelection(
           *bgpNativeMinNexthop_);
       result.outcome =
           PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_NEXTHOP;
-      if (drainOnMinCapacityThresholdViolation_.has_value() &&
-          *drainOnMinCapacityThresholdViolation_) {
+      if (shouldDrainOnMinCapacityThresholdViolation()) {
         result.drainOnMinCapacityThresholdViolation = true;
         result.mnhThreshold = *bgpNativeMinNexthop_;
         XLOGF(
@@ -295,8 +294,7 @@ PathSelector::overrideMultipathSelection(
           *bgpNativeMinAggLbwbps_);
       result.outcome =
           PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW;
-      if (drainOnMinCapacityThresholdViolation_.has_value() &&
-          *drainOnMinCapacityThresholdViolation_) {
+      if (shouldDrainOnMinCapacityThresholdViolation()) {
         result.drainOnMinCapacityThresholdViolation = true;
         result.aggLbwBpsThreshold = *bgpNativeMinAggLbwbps_;
         XLOGF(
@@ -307,14 +305,6 @@ PathSelector::overrideMultipathSelection(
             multipaths.size(),
             aggLbwbps,
             *bgpNativeMinAggLbwbps_);
-        return multipaths;
-      }
-      if (relaxBgpNativeMinAggLbwbps_.value_or(false)) {
-        XLOG(
-            DBG2,
-            "relaxBgpNativeMinAggLbwbps is set to true, "
-            "the paths will still be installed to FIB, "
-            "but the best path will not be advertised (or it will be withdrawn)");
         return multipaths;
       }
       return {};
@@ -1040,13 +1030,15 @@ std::vector<TPathSelector> PathSelectionPolicy::getActivePathSelectionCriteria(
        */
       const auto& drain = stmt.getDrainOnMinCapacityThresholdViolation();
       if (drain.has_value()) {
-        tPathSelector.drain_on_min_nexthop_violation() = *drain;
+        tPathSelector.drain_on_min_capacity_threshold_violation() = *drain;
+      }
+      const auto& drainOnMinNexthop = stmt.getDrainOnMinNexthopViolation();
+      if (drainOnMinNexthop.has_value()) {
+        tPathSelector.drain_on_min_nexthop_violation() = *drainOnMinNexthop;
       }
       if (stmt.getBgpNativeMinAggLbwbps().has_value()) {
         tPathSelector.bgp_min_aggregate_lbw_bps() =
             *stmt.getBgpNativeMinAggLbwbps();
-        tPathSelector.relax_bgp_min_aggregate_lbw_bps() =
-            stmt.getRelaxBgpNativeMinAggLbwbps().value_or(false);
       }
     }
     activePathSelectionCriteria.emplace_back(std::move(tPathSelector));

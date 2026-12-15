@@ -191,11 +191,11 @@ class PathSelector {
         bgpNativeMinNexthop_(
             selector.bgp_native_path_selection_min_nexthop().to_optional()),
         drainOnMinCapacityThresholdViolation_(
+            selector.drain_on_min_capacity_threshold_violation().to_optional()),
+        drainOnMinNexthopViolation_(
             selector.drain_on_min_nexthop_violation().to_optional()),
         bgpNativeMinAggLbwbps_(
-            selector.bgp_min_aggregate_lbw_bps().to_optional()),
-        relaxBgpNativeMinAggLbwbps_(
-            selector.relax_bgp_min_aggregate_lbw_bps().to_optional()) {}
+            selector.bgp_min_aggregate_lbw_bps().to_optional()) {}
 
   bool operator==(const PathSelector& other) const;
   bool operator!=(const PathSelector& other) const {
@@ -228,17 +228,26 @@ class PathSelector {
     return drainOnMinCapacityThresholdViolation_;
   }
 
-  const std::optional<int64_t>& getBgpNativeMinAggLbwbps() const {
-    return bgpNativeMinAggLbwbps_;
+  const std::optional<bool>& getDrainOnMinNexthopViolation() const {
+    return drainOnMinNexthopViolation_;
   }
 
-  const std::optional<bool>& getRelaxBgpNativeMinAggLbwbps() const {
-    return relaxBgpNativeMinAggLbwbps_;
+  const std::optional<int64_t>& getBgpNativeMinAggLbwbps() const {
+    return bgpNativeMinAggLbwbps_;
   }
 
  private:
   static std::vector<std::unique_ptr<PathSelectionCriteria>>
   getCentralizedCriteriaList(const rib_policy::TPathSelector& selector);
+
+  /*
+   * True if either drain_on_min_capacity_threshold_violation or the deprecated
+   * drain_on_min_nexthop_violation is explicitly set to true.
+   */
+  bool shouldDrainOnMinCapacityThresholdViolation() const {
+    return drainOnMinCapacityThresholdViolation_.value_or(false) ||
+        drainOnMinNexthopViolation_.value_or(false);
+  }
 
   /*
    * the list of centralized criteria list
@@ -252,8 +261,9 @@ class PathSelector {
   // the additional Bgp criterion
   const std::optional<int32_t> bgpNativeMinNexthop_{std::nullopt};
   const std::optional<bool> drainOnMinCapacityThresholdViolation_{std::nullopt};
+  // deprecated, replaced by drain_on_min_capacity_threshold_violation
+  const std::optional<bool> drainOnMinNexthopViolation_{std::nullopt};
   const std::optional<int64_t> bgpNativeMinAggLbwbps_{std::nullopt};
-  const std::optional<bool> relaxBgpNativeMinAggLbwbps_{std::nullopt};
 
 /*
  * per class placeholder for code injection
@@ -969,12 +979,12 @@ class PathSelectionStatement {
     return pathSelector_.getDrainOnMinCapacityThresholdViolation();
   }
 
-  const std::optional<int64_t>& getBgpNativeMinAggLbwbps() const {
-    return pathSelector_.getBgpNativeMinAggLbwbps();
+  const std::optional<bool>& getDrainOnMinNexthopViolation() const {
+    return pathSelector_.getDrainOnMinNexthopViolation();
   }
 
-  const std::optional<bool>& getRelaxBgpNativeMinAggLbwbps() const {
-    return pathSelector_.getRelaxBgpNativeMinAggLbwbps();
+  const std::optional<int64_t>& getBgpNativeMinAggLbwbps() const {
+    return pathSelector_.getBgpNativeMinAggLbwbps();
   }
 
  private:

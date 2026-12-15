@@ -71,8 +71,7 @@ rib_policy::TPathSelector createTPathSlectorWithOneMatcher(
     const rib_policy::TBgpPathMatcher& matcher,
     std::optional<int32_t> criteriaMinNextHop = std::nullopt,
     std::optional<int32_t> defaultMinNextHop = std::nullopt,
-    std::optional<int64_t> defaultMinAggLbwbps = std::nullopt,
-    std::optional<bool> relaxMinAggLbwbps = std::nullopt);
+    std::optional<int64_t> defaultMinAggLbwbps = std::nullopt);
 
 rib_policy::TBgpCommunityMatch createTBgpCommunityMatch(
     const int32_t& asn,

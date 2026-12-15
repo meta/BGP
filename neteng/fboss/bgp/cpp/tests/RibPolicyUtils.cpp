@@ -151,8 +151,7 @@ TPathSelector createTPathSlectorWithOneMatcher(
     const TBgpPathMatcher& matcher,
     std::optional<int32_t> criteriaMinNextHop,
     std::optional<int32_t> defaultMinNextHop,
-    std::optional<int64_t> defaultMinAggLbwbps,
-    std::optional<bool> relaxMinAggLbwbps) {
+    std::optional<int64_t> defaultMinAggLbwbps) {
   TPathSelectionCriteria tCriteria;
   tCriteria.path_matchers() = {matcher};
   if (criteriaMinNextHop) {
@@ -166,9 +165,6 @@ TPathSelector createTPathSlectorWithOneMatcher(
   }
   if (defaultMinAggLbwbps) {
     tPathSelector.bgp_min_aggregate_lbw_bps() = *defaultMinAggLbwbps;
-  }
-  if (relaxMinAggLbwbps) {
-    tPathSelector.relax_bgp_min_aggregate_lbw_bps() = *relaxMinAggLbwbps;
   }
   return tPathSelector;
 }

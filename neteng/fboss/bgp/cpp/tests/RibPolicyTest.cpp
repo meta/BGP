@@ -2497,8 +2497,7 @@ TEST_F(RibPolicyFixture, PartialDrainOutcomeSetOnLbwViolation) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
   tPathSelector.drain_on_min_nexthop_violation() = true;
 
   PathSelector pathSelector(tPathSelector);
@@ -2536,8 +2535,7 @@ TEST_F(RibPolicyFixture, StrictLbwOutcomeWhenPartialDrainDisabled) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
 
   PathSelector pathSelector(tPathSelector);
   PathSelectionPolicyResult result("stmt1");
@@ -2571,8 +2569,7 @@ TEST_F(RibPolicyFixture, NoPartialDrainWhenLbwSatisfied) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)100 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)100 * BpsPerGBps);
   tPathSelector.drain_on_min_nexthop_violation() = true;
 
   PathSelector pathSelector(tPathSelector);
@@ -2629,8 +2626,7 @@ TEST(RibPolicyLbwDrainTest, PartialDrainRetainsBestpathOnLbwViolation) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
   tPathSelector.drain_on_min_nexthop_violation() = true;
 
   auto policy = std::make_unique<PathSelectionPolicy>(
@@ -2664,8 +2660,7 @@ TEST(RibPolicyLbwDrainTest, StrictLbwNullifiesBestpath) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
 
   auto policy = std::make_unique<PathSelectionPolicy>(
       createTPathSelectionPolicyWithPathSelector({kV4Prefix1}, tPathSelector));
@@ -2702,8 +2697,7 @@ TEST(RibPolicyLbwDrainTest, PartialDrainToStrictLbwRollback) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
   tPathSelectorDrain.drain_on_min_nexthop_violation() = true;
 
   auto drainPolicy = std::make_unique<PathSelectionPolicy>(
@@ -2729,8 +2723,7 @@ TEST(RibPolicyLbwDrainTest, PartialDrainToStrictLbwRollback) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
 
   auto strictPolicy = std::make_unique<PathSelectionPolicy>(
       createTPathSelectionPolicyWithPathSelector(
@@ -2766,8 +2759,7 @@ TEST(RibPolicyLbwDrainTest, StrictLbwToPartialDrainRollout) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
 
   auto strictPolicy = std::make_unique<PathSelectionPolicy>(
       createTPathSelectionPolicyWithPathSelector(
@@ -2792,8 +2784,7 @@ TEST(RibPolicyLbwDrainTest, StrictLbwToPartialDrainRollout) {
       tMatcher,
       /*criteriaMinNextHop=*/2,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
   tPathSelectorDrain.drain_on_min_nexthop_violation() = true;
 
   auto drainPolicy = std::make_unique<PathSelectionPolicy>(
@@ -3227,8 +3218,7 @@ TEST_F(RibPolicyFixture, LbwOnlyDrainFlagPreservedInActiveCriteria) {
       tMatcher,
       /*criteriaMinNextHop=*/100,
       /*defaultMinNextHop=*/std::nullopt,
-      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps,
-      /*relaxMinAggLbwbps=*/std::nullopt);
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
   tPathSelector.drain_on_min_nexthop_violation() = true;
 
   PathSelectionPolicy policy(
@@ -3255,6 +3245,196 @@ TEST_F(RibPolicyFixture, LbwOnlyDrainFlagPreservedInActiveCriteria) {
       *reconstructed.bgp_min_aggregate_lbw_bps(), (int64_t)1000 * BpsPerGBps);
   EXPECT_FALSE(
       reconstructed.bgp_native_path_selection_min_nexthop().has_value());
+}
+
+TEST_F(
+    RibPolicyFixture,
+    PartialDrainOutcomeSetOnMnhViolationWithNewDrainField) {
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+  auto tPathSelector = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  tPathSelector.drain_on_min_capacity_threshold_violation() = true;
+
+  RibPolicy policy{
+      createTRibPolicyWithPathSelector({kV4Prefix1}, tPathSelector)};
+
+  policy.getPathSelectionPolicy()->overrideMultipathSelection(
+      *ribEntry_, pathsToOverride_, multipathSelector);
+
+  auto result = policy.getPathSelectionPolicy()->getPathSelectionPolicyResult(
+      ribEntry_->getPrefix());
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(
+      result->outcome,
+      PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_NEXTHOP);
+  EXPECT_TRUE(result->drainOnMinCapacityThresholdViolation);
+}
+
+TEST_F(
+    RibPolicyFixture,
+    PartialDrainOutcomeSetOnLbwViolationWithNewDrainField) {
+  std::shared_ptr<RouteInfo> pathWithLbw;
+  for (const auto& p : pathsToOverride_) {
+    if (p->attrs->getNexthop() == kV4Nexthop1) {
+      pathWithLbw = p;
+      break;
+    }
+  }
+  ASSERT_NE(pathWithLbw, nullptr);
+
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+  auto tPathSelector = createTPathSlectorWithOneMatcher(
+      tMatcher,
+      /*criteriaMinNextHop=*/2,
+      /*defaultMinNextHop=*/std::nullopt,
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
+  tPathSelector.drain_on_min_capacity_threshold_violation() = true;
+
+  PathSelector pathSelector(tPathSelector);
+  PathSelectionPolicyResult result("stmt1");
+
+  auto multipaths = pathSelector.overrideMultipathSelection(
+      {pathWithLbw}, multipathSelector, result);
+  EXPECT_EQ(
+      result.outcome,
+      PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW);
+  EXPECT_TRUE(result.drainOnMinCapacityThresholdViolation);
+  EXPECT_EQ(static_cast<int64_t>(1000) * BpsPerGBps, result.aggLbwBpsThreshold);
+  EXPECT_EQ(multipaths.size(), 1);
+}
+
+/*
+ * Partial drain triggers if either drain_on_min_capacity_threshold_violation
+ * or the deprecated drain_on_min_nexthop_violation is explicitly true.
+ */
+TEST_F(RibPolicyFixture, DrainTriggersWhenEitherDrainFieldIsTrue) {
+  std::shared_ptr<RouteInfo> pathWithLbw;
+  for (const auto& p : pathsToOverride_) {
+    if (p->attrs->getNexthop() == kV4Nexthop1) {
+      pathWithLbw = p;
+      break;
+    }
+  }
+  ASSERT_NE(pathWithLbw, nullptr);
+
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+  auto baseSelector = createTPathSlectorWithOneMatcher(
+      tMatcher,
+      /*criteriaMinNextHop=*/2,
+      /*defaultMinNextHop=*/std::nullopt,
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
+
+  // old=true, new=false -> drains
+  {
+    auto tPathSelector = baseSelector;
+    tPathSelector.drain_on_min_nexthop_violation() = true;
+    tPathSelector.drain_on_min_capacity_threshold_violation() = false;
+
+    PathSelector pathSelector(tPathSelector);
+    PathSelectionPolicyResult result("stmt1");
+
+    auto multipaths = pathSelector.overrideMultipathSelection(
+        {pathWithLbw}, multipathSelector, result);
+    EXPECT_EQ(
+        result.outcome,
+        PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW);
+    EXPECT_TRUE(result.drainOnMinCapacityThresholdViolation);
+    EXPECT_EQ(multipaths.size(), 1);
+  }
+
+  // old=false, new=true -> drains
+  {
+    auto tPathSelector = baseSelector;
+    tPathSelector.drain_on_min_nexthop_violation() = false;
+    tPathSelector.drain_on_min_capacity_threshold_violation() = true;
+
+    PathSelector pathSelector(tPathSelector);
+    PathSelectionPolicyResult result("stmt1");
+
+    auto multipaths = pathSelector.overrideMultipathSelection(
+        {pathWithLbw}, multipathSelector, result);
+    EXPECT_EQ(
+        result.outcome,
+        PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW);
+    EXPECT_TRUE(result.drainOnMinCapacityThresholdViolation);
+    EXPECT_EQ(multipaths.size(), 1);
+  }
+
+  // old=false, new=false -> withdraws
+  {
+    auto tPathSelector = baseSelector;
+    tPathSelector.drain_on_min_nexthop_violation() = false;
+    tPathSelector.drain_on_min_capacity_threshold_violation() = false;
+
+    PathSelector pathSelector(tPathSelector);
+    PathSelectionPolicyResult result("stmt1");
+
+    auto multipaths = pathSelector.overrideMultipathSelection(
+        {pathWithLbw}, multipathSelector, result);
+    EXPECT_EQ(
+        result.outcome,
+        PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW);
+    EXPECT_FALSE(result.drainOnMinCapacityThresholdViolation);
+    EXPECT_EQ(multipaths.size(), 0);
+  }
+}
+
+/*
+ * Moving the drain flag from drain_on_min_nexthop_violation to
+ * drain_on_min_capacity_threshold_violation is a policy change, so the RIB
+ * installs the new policy and toThrift() reports the field that is now
+ * configured.
+ */
+TEST_F(RibPolicyFixture, PathSelectorComparesBothDrainFields) {
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+  auto oldName = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  oldName.drain_on_min_nexthop_violation() = true;
+  auto newName = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  newName.drain_on_min_capacity_threshold_violation() = true;
+
+  EXPECT_TRUE(PathSelector(oldName) == PathSelector(oldName));
+  EXPECT_TRUE(PathSelector(oldName) != PathSelector(newName));
+}
+
+TEST_F(RibPolicyFixture, PathSelectorToThriftKeepsConfiguredDrainFields) {
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+
+  auto oldNameOnly = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  oldNameOnly.drain_on_min_nexthop_violation() = true;
+  EXPECT_EQ(oldNameOnly, PathSelector(oldNameOnly).toThrift());
+
+  auto newNameOnly = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  newNameOnly.drain_on_min_capacity_threshold_violation() = true;
+  EXPECT_EQ(newNameOnly, PathSelector(newNameOnly).toThrift());
+
+  auto bothNames = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
+  bothNames.drain_on_min_nexthop_violation() = true;
+  bothNames.drain_on_min_capacity_threshold_violation() = true;
+  EXPECT_EQ(bothNames, PathSelector(bothNames).toThrift());
+}
+
+TEST_F(RibPolicyFixture, NewDrainFieldPreservedInActiveCriteria) {
+  auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
+  auto tPathSelector = createTPathSlectorWithOneMatcher(
+      tMatcher,
+      /*criteriaMinNextHop=*/100,
+      /*defaultMinNextHop=*/std::nullopt,
+      /*defaultMinAggLbwbps=*/(int64_t)1000 * BpsPerGBps);
+  tPathSelector.drain_on_min_capacity_threshold_violation() = true;
+
+  PathSelectionPolicy policy(
+      createTPathSelectionPolicyWithPathSelector({kV4Prefix1}, tPathSelector));
+  policy.overrideMultipathSelection(
+      *ribEntry_, pathsToOverride_, multipathSelector);
+
+  auto activeCriteria = policy.getActivePathSelectionCriteria(
+      {folly::IPAddress::networkToString(kV4Prefix1)});
+  ASSERT_EQ(activeCriteria.size(), 1);
+  const auto& reconstructed = activeCriteria[0];
+
+  ASSERT_TRUE(
+      reconstructed.drain_on_min_capacity_threshold_violation().has_value());
+  EXPECT_TRUE(*reconstructed.drain_on_min_capacity_threshold_violation());
+  EXPECT_FALSE(reconstructed.drain_on_min_nexthop_violation().has_value());
 }
 
 TEST(RibPolicyTest, RouteAttributeUcmpActionTest) {

@@ -29,11 +29,11 @@
 #include <folly/coro/GtestHelpers.h>
 #include <folly/executors/CPUThreadPoolExecutor.h>
 #include <folly/io/async/ScopedEventBaseThread.h>
+#include <folly/json/JsonTestUtil.h>
 #include <folly/logging/LogMessage.h>
 #include <folly/logging/LoggerDB.h>
 #include <folly/logging/testing/TestLogHandler.h>
 #include <folly/synchronization/Baton.h>
-#include <folly/test/JsonTestUtil.h>
 #include <folly/testing/TestUtil.h>
 #include <gflags/gflags.h>
 #include <thrift/lib/cpp2/protocol/Serializer.h>

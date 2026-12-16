@@ -1669,7 +1669,6 @@ std::pair<bool, bool> RibDC::selectBestPath(
    * fast-path above.
    */
   MultiPathSelectionResult mp;
-  bool failedCpsNativeCriteria = false;
   if (pathSelectionPolicy) {
     mp.selectedPaths = pathSelectionPolicy->overrideMultipathSelection(
         entry, routes, multipathSelector);
@@ -1688,26 +1687,20 @@ std::pair<bool, bool> RibDC::selectBestPath(
     }
     const auto& policyResult =
         pathSelectionPolicy->getPathSelectionPolicyResult(entry.getPrefix());
-    if (policyResult && policyResult->isCapacityThresholdViolation()) {
-      if (policyResult->drainOnMinCapacityThresholdViolation) {
-        /*
-         * MNH/LBW capacity threshold violated but
-         * drain_on_min_nexthop_violation is set: retain the bestpath and keep
-         * FIB warm instead of withdrawing the prefix. The drain community is
-         * attached downstream in AdjRibOut (MNH 3/N).
-         */
-        entry.isPartialDrain_ = true;
-        entry.mnhThreshold_ = policyResult->mnhThreshold;
-        entry.aggLbwBpsThreshold_ = policyResult->aggLbwBpsThreshold;
-        XLOGF(
-            DBG2,
-            "Partial drain engaged for prefix {}",
-            folly::IPAddress::networkToString(entry.getPrefix()));
-      } else {
-        entry.bestpath_ = nullptr;
-        entry.installToFib_ = true;
-        failedCpsNativeCriteria = true;
-      }
+    if (policyResult && policyResult->isCapacityThresholdViolation() &&
+        policyResult->drainOnMinCapacityThresholdViolation) {
+      /*
+       * MNH/LBW capacity threshold violated with partial drain enabled:
+       * retain the bestpath and keep FIB warm instead of withdrawing the
+       * prefix. The drain community is attached downstream in AdjRibOut.
+       */
+      entry.isPartialDrain_ = true;
+      entry.mnhThreshold_ = policyResult->mnhThreshold;
+      entry.aggLbwBpsThreshold_ = policyResult->aggLbwBpsThreshold;
+      XLOGF(
+          DBG2,
+          "Partial drain engaged for prefix {}",
+          folly::IPAddress::networkToString(entry.getPrefix()));
     }
   } else {
     mp = multiPathSelection(entry, routes, multipathSelector);
@@ -1715,9 +1708,7 @@ std::pair<bool, bool> RibDC::selectBestPath(
 
   // Best-path selection filters the next-hop candidates by forwarding type.
   // Calculate aggregate weights and topology from the filtered set.
-  if (!failedCpsNativeCriteria) {
-    bestPathSelection(entry, mp.selectedPaths, bestpathSelector);
-  }
+  bestPathSelection(entry, mp.selectedPaths, bestpathSelector);
 
   accumulateAggregateWeightsAndTopoInfo(
       entry, mp, input.oldNexthopAndTopoInfo, quantizer);
@@ -1879,8 +1870,8 @@ RibDC::createTRibEntryWithFilter(
   }
   /*
    * If failedCpsNativeCriteria is true, no path is "best path", unless
-   * drain_on_min_nexthop_violation is true, in which case we retain the best
-   * path and advertise it with the drain community attached.
+   * partial drain is enabled, in which case we retain the best path and
+   * advertise it with the drain community attached.
    */
   const bool failedCpsNativeCriteria = computeFailedCpsNativeCriteria(ribEntry);
 

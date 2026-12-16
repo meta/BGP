@@ -2170,11 +2170,11 @@ TEST_F(RibPolicyFixture, SelectPathCriteriaMinNexthopTest) {
 }
 
 /*
- * Test relaxing bgp native min nexthop specified in the path selector. When it
- * is not met, paths will be returned as are, but we can query the active path
- * selection policy and find out whether bgp native MNH would've been violated
+ * Test partial drain on bgp native min nexthop violation in the path selector.
+ * When the threshold is not met, paths are retained and active path selection
+ * criteria report the violated native MNH threshold.
  */
-TEST_F(RibPolicyFixture, SelectPathDefaultMinNexthopRelaxTest) {
+TEST_F(RibPolicyFixture, SelectPathDefaultMinNexthopPartialDrainTest) {
   auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
   auto tPathSelector = createTPathSlectorWithOneMatcher(tMatcher, 2, 3);
   // don't reject multipaths if below mnh
@@ -2547,8 +2547,7 @@ TEST_F(RibPolicyFixture, StrictLbwOutcomeWhenPartialDrainDisabled) {
       PathSelectionPolicyResult::Outcome::BGP_FAILED_CPS_MIN_AGG_LBW);
   EXPECT_FALSE(result.drainOnMinCapacityThresholdViolation);
   /*
-   * Without drain (or relax), the policy returns an empty set so the route
-   * is dropped.
+   * Without drain, the policy returns an empty set so the route is dropped.
    */
   EXPECT_EQ(multipaths.size(), 0);
 }
@@ -2808,8 +2807,8 @@ TEST(RibPolicyLbwDrainTest, StrictLbwToPartialDrainRollout) {
 }
 
 /*
- * Test the default min nexthop specified in the path selector. When it it not
- * met, no path would be selected. Native MNH is by default NOT relaxed.
+ * Test the default min nexthop specified in the path selector. When it is not
+ * met and partial drain is not enabled, no path is selected.
  */
 TEST_F(RibPolicyFixture, SelectPathDefaultMinNexthopTest) {
   auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
@@ -2839,7 +2838,7 @@ TEST_F(RibPolicyFixture, SelectPathDefaultMinNexthopTest) {
  * - Ensure the centralized criteria is prioritized over additional BGP
  *   criterion
  */
-TEST_F(RibPolicyFixture, OverridePathSelectionTestRelaxDefaultMNH) {
+TEST_F(RibPolicyFixture, OverridePathSelectionTestPartialDrainDefaultMNH) {
   bool bestpathChanged, multipathChanged;
   std::tie(bestpathChanged, multipathChanged) = RibBase::selectBestPath(
       *ribEntry_, multipathSelector, bestpathSelector, false, 0);

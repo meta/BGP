@@ -28,7 +28,7 @@
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionClearTest);             \
   FRIEND_TEST(                                                                 \
       RibFixtureAddPathTestSuite,                                              \
-      PathSelectionRollOutBackTestRelaxDefaultMNH);                            \
+      PathSelectionRollOutBackTestPartialDrainDefaultMNH);                     \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionRollOutBackTest);       \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest);      \
   FRIEND_TEST(                                                                 \
@@ -59,7 +59,7 @@
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionClearTest);             \
   FRIEND_TEST(                                                                 \
       RibFixtureAddPathTestSuite,                                              \
-      PathSelectionRollOutBackTestRelaxDefaultMNH);                            \
+      PathSelectionRollOutBackTestPartialDrainDefaultMNH);                     \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionRollOutBackTest);       \
   FRIEND_TEST(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest);      \
   FRIEND_TEST(                                                                 \
@@ -522,20 +522,20 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionClearTest) {
 }
 
 /*
- * Test CPS roll out/back cases:
+ * Test CPS roll out/back cases with partial drain enabled:
  * CPS roll out case:
  * - start with empty FIB
- * - inject path selector with default MNH 3 and relax MNH set to true
- * - got route with 2 nexthops -> expect route in FIB but no announcement
- * - same route got updated with 3 more nexthops -> expect announcement
- * - same route dropped 3 nexthops -> expect withdrawal from peers
+ * - inject path selector with default MNH 3 and partial drain enabled
+ * - got route with 2 nexthops -> expect route in FIB and drained announcement
+ * - same route got updated with 3 more nexthops -> expect live announcement
+ * - same route dropped 3 nexthops -> expect drained re-announcement
  * CPS roll back case:
- * - clear rib-policy -> expect announcement to peers
- * - clear MNH -> expect announcement to peers
+ * - clear rib-policy -> expect live announcement to peers
+ * - clear MNH -> expect live announcement to peers
  */
 TEST_P(
     RibFixtureAddPathTestSuite,
-    PathSelectionRollOutBackTestRelaxDefaultMNH) {
+    PathSelectionRollOutBackTestPartialDrainDefaultMNH) {
   rib_->setFibBatchTime(std::chrono::milliseconds(2));
 
   nettools::bgplib::BgpAttrCommunitiesC communities;
@@ -959,7 +959,7 @@ TEST_P(RibFibOutPresenceTest, EmptyFibOutFinalWithdrawalUsesFibCleanup) {
 }
 
 /*
- * Test min aggregate link bandwidth without relax mode.
+ * Test min aggregate link bandwidth without partial drain.
  * When aggregate LBW is below threshold:
  * - Routes should NOT be installed to FIB
  * - Routes should NOT be announced to peers
@@ -970,7 +970,7 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest) {
   nettools::bgplib::BgpAttrCommunitiesC communities;
   communities.emplace_back(200, 666);
   auto tMatcher = createCommunityMatch(200, 666, bgp_policy::Origin::EGP);
-  // Set min aggregate LBW threshold to 30 Gbps without relax mode
+  // Set min aggregate LBW threshold to 30 Gbps without partial drain
   auto tPathSelector = createTPathSlectorWithOneMatcher(
       tMatcher,
       std::nullopt, // criteriaMinNextHop
@@ -1032,7 +1032,7 @@ TEST_P(RibFixtureAddPathTestSuite, PathSelectionMinAggLbwbpsTest) {
   // no multipath paths selected (below threshold)
   EXPECT_EQ(0, ribEntry.getMultipaths().size());
 
-  // no route in FIB (not relax mode)
+  // no route in FIB (partial drain disabled)
   EXPECT_EQ(0, rib_->fibItems.size());
 
   /*

@@ -81,14 +81,14 @@ TEST_F(AdjRibInboundFixture, V4GetNetworks) {
       auto nhAddr = toBinaryAddress(kV4Nexthop1);
       EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
 
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+      EXPECT_TRUE(tPath.origin().has_value());
       EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+      EXPECT_TRUE(tPath.local_pref().has_value());
       EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.originator_id()));
+      EXPECT_TRUE(tPath.originator_id().has_value());
       EXPECT_EQ(
           kOriginatorId, *apache::thrift::get_pointer(tPath.originator_id()));
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.cluster_list()));
+      EXPECT_TRUE(tPath.cluster_list().has_value());
       auto clusterList = *apache::thrift::get_pointer(tPath.cluster_list());
       ASSERT_EQ(1, clusterList.size());
       EXPECT_EQ(kOriginatorId, clusterList[0]);
@@ -249,14 +249,14 @@ TEST_F(AdjRibInboundFixture, V4GetNetworks2_ReceivedNonAddPath) {
         EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
         j = j + 1;
 
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+        EXPECT_TRUE(tPath.origin().has_value());
         EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+        EXPECT_TRUE(tPath.local_pref().has_value());
         EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.originator_id()));
+        EXPECT_TRUE(tPath.originator_id().has_value());
         EXPECT_EQ(
             kOriginatorId, *apache::thrift::get_pointer(tPath.originator_id()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.cluster_list()));
+        EXPECT_TRUE(tPath.cluster_list().has_value());
         auto clusterList = *apache::thrift::get_pointer(tPath.cluster_list());
         ASSERT_EQ(1, clusterList.size());
         EXPECT_EQ(kOriginatorId, clusterList[0]);
@@ -413,14 +413,14 @@ TEST_F(AdjRibInboundFixture, V4GetNetworks2_Received) {
         auto nhAddr = toBinaryAddress(pathIdToAddress.at(*tPath.path_id()));
         EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
 
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+        EXPECT_TRUE(tPath.origin().has_value());
         EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+        EXPECT_TRUE(tPath.local_pref().has_value());
         EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.originator_id()));
+        EXPECT_TRUE(tPath.originator_id().has_value());
         EXPECT_EQ(
             kOriginatorId, *apache::thrift::get_pointer(tPath.originator_id()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.cluster_list()));
+        EXPECT_TRUE(tPath.cluster_list().has_value());
         auto clusterList = *apache::thrift::get_pointer(tPath.cluster_list());
         ASSERT_EQ(1, clusterList.size());
         EXPECT_EQ(kOriginatorId, clusterList[0]);
@@ -582,14 +582,14 @@ TEST_F(AdjRibInboundFixture, V4GetNetworks2_AdvertisedNonAddPath) {
         EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
         j = j + 1;
 
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+        EXPECT_TRUE(tPath.origin().has_value());
         EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+        EXPECT_TRUE(tPath.local_pref().has_value());
         EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.originator_id()));
+        EXPECT_TRUE(tPath.originator_id().has_value());
         EXPECT_EQ(
             kOriginatorId, *apache::thrift::get_pointer(tPath.originator_id()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.cluster_list()));
+        EXPECT_TRUE(tPath.cluster_list().has_value());
         auto clusterList = *apache::thrift::get_pointer(tPath.cluster_list());
         ASSERT_EQ(1, clusterList.size());
         EXPECT_EQ(kOriginatorId, clusterList[0]);
@@ -919,9 +919,9 @@ TEST_F(AdjRibInboundFixture, V6GetNetworks) {
       auto nhAddr = toBinaryAddress(kV6Nexthop1);
       EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
 
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+      EXPECT_TRUE(tPath.origin().has_value());
       EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-      EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+      EXPECT_TRUE(tPath.local_pref().has_value());
       EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
 
       auto tSegs = tPath.as_path().value();
@@ -991,9 +991,9 @@ TEST_F(AdjRibInboundFixture, V6GetNetworks2) {
         auto nhAddr = toBinaryAddress(pathIdToAddress.at(*tPath.path_id()));
         EXPECT_EQ(nhAddr.addr()->toStdString(), tNh.prefix_bin().value());
 
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.origin()));
+        EXPECT_TRUE(tPath.origin().has_value());
         EXPECT_EQ(0, *apache::thrift::get_pointer(tPath.origin()));
-        EXPECT_NE(nullptr, apache::thrift::get_pointer(tPath.local_pref()));
+        EXPECT_TRUE(tPath.local_pref().has_value());
         EXPECT_EQ(kLocalPref, *apache::thrift::get_pointer(tPath.local_pref()));
 
         auto tSegs = tPath.as_path().value();

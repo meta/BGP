@@ -79,14 +79,14 @@ TBgpNetwork toBgpNetwork(const TIpPrefix& prefix, const TBgpPath& path) {
   TBgpNetwork network;
   network.prefix() = prefix;
   network.as_path() = path.as_path().value();
-  if (apache::thrift::get_pointer(path.communities())) {
+  if (path.communities().has_value()) {
     network.communities() = *apache::thrift::get_pointer(path.communities());
   }
-  if (apache::thrift::get_pointer(path.extCommunities())) {
+  if (path.extCommunities().has_value()) {
     network.extCommunities() =
         *apache::thrift::get_pointer(path.extCommunities());
   }
-  if (apache::thrift::get_pointer(path.local_pref())) {
+  if (path.local_pref().has_value()) {
     network.local_pref() = *apache::thrift::get_pointer(path.local_pref());
   }
 

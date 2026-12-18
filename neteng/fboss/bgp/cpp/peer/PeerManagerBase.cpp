@@ -470,8 +470,21 @@ void PeerManagerBase::addPeersToSessionMgr() {
     }
     const auto saved = grLoadResult.peersByVrf.find(grVrfId);
     /*
-     * An absent VRF declaration uses the cold-start wait list. An empty peer
-     * set records that this VRF had no established GR peers at shutdown.
+     * Saved scope exists for this VRF (warm start): wait only for configured
+     * static peers recorded in that scope. A peer missing from this VRF's
+     * saved list is skipped, including a peer saved in another VRF. An empty
+     * saved scope therefore waits for no peers.
+     *
+     * No saved scope exists for this VRF: fall back to waiting for every
+     * configured static peer in this VRF. This applies on cold start without
+     * valid GR state, or on warm start when this VRF is absent from the
+     * snapshot. A missing peer within an existing scope does NOT trigger
+     * this fallback. Required EORs or the EOR deadline trigger RIB computation.
+     *
+     * If a peer changes VRF after these wait lists are built, its old VRF
+     * may retain a pending entry. The EOR deadline still triggers that VRF's
+     * RIB computation even if the peer never establishes there. Route
+     * withdrawal and AdjRib reassignment belong to the VRF migration path.
      */
     if (saved == grLoadResult.peersByVrf.end() ||
         std::any_of(
@@ -1811,6 +1824,12 @@ folly::coro::Task<void> PeerManagerBase::sessionEstablished(
 
   const auto& peerAddr = peerId.peerAddr;
   auto adjRib = findAdjRib(peerId);
+  /*
+   * The VRF assignment/migration path is responsible for withdrawing the old
+   * VRF's routes and reconciling AdjRib ownership before delivering session
+   * events, including routes retained as a GR helper. Session processing
+   * relies on that assignment.
+   */
   XLOGF(
       INFO,
       "BGP_PEER_EVENT peer={} incarnation={} phase={} src={}",

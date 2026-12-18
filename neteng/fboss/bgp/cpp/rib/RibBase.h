@@ -1007,6 +1007,12 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   void processRibInNexthopUpdate(
       const RibInNexthopUpdate& nexthopUpdate) noexcept;
 
+  /*
+   * When the default VRF converges, reselects routes with tracked nexthops in
+   * the VRFs that converged before it. See the definition.
+   */
+  void reselectVrfsConvergedBeforeDefaultVrf() noexcept;
+
   /**
    * @brief Process nexthop resolution updates from NeighborWatcher
    * @details Virtual hook called from the RibInMessage dispatch loop when a

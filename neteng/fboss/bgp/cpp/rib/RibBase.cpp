@@ -931,6 +931,11 @@ void RibBase::runInitialPathComputation(VrfId vrfId) noexcept {
    */
   vrf->markRibEoRReceived();
 
+  if (vrfId == fboss::kDefaultVrf) {
+    // Mark before the full sync below, which clears the default VRF marks.
+    reselectVrfsConvergedBeforeDefaultVrf();
+  }
+
   // best path selection + notify programming FIB
   prepareFibProgramming(vrfId, true /* fullSync */);
 
@@ -1329,10 +1334,21 @@ void RibBase::processRibInNexthopUpdate(
       it->second.updateStatus(nexthopStatus);
 
       /*
-       * The initial full sync consumes status stored before EOR. Afterwards,
-       * only cost or selection eligibility changes require path selection.
+       * Mark routes only after the default VRF converges. Before that, only
+       * the NexthopInfo status changes: the initial full sync of the default
+       * VRF reads the current status, and
+       * reselectVrfsConvergedBeforeDefaultVrf() reselects the routes of VRFs
+       * that converged earlier.
+       *
+       * After the default VRF converges, routes of every VRF are marked, but
+       * only converged VRFs arm their FIB timers below. A VRF that converges
+       * later reads the current status in its own initial full sync.
+       *
+       * Only the default VRF is waited on. Its EoR timer bounds the wait. A
+       * tenant VRF converges only when its controller snapshot arrives, so
+       * waiting on it could block nexthop failover in the default VRF without
+       * a bound.
        */
-      // TODO_NH_VRF: Check the EoR of each RouteInfo's VRF.
       if (!needsPathSelection || !defaultVrf_.ribEoRReceived()) {
         continue;
       }
@@ -1340,11 +1356,6 @@ void RibBase::processRibInNexthopUpdate(
       triggeringNexthops.push_back(
           fmt::format("{} (vrf={})", nexthopIp.str(), nexthop.nextHopVrfId));
 
-      /*
-       * Iterate over RouteInfo in the association list to mark
-       * requirePathSelection only if
-       * ribEoRReceived: True => already fulfilled the initial FULL_SYNC
-       */
       for (auto routeInfoIt = it->second.begin();
            routeInfoIt != it->second.end();
            routeInfoIt++) {
@@ -1381,7 +1392,7 @@ void RibBase::processRibInNexthopUpdate(
      */
     XLOGF(
         DBG1,
-        "Nexthop update for [{}] is triggering best-path computation and FIB programming",
+        "Nexthop update for [{}] marked routes for best-path computation; scheduling FIB timers for converged VRFs",
         folly::join(", ", triggeringNexthops));
     for (const auto& [_, ribVrf] : ribVrfs_) {
       if (ribVrf->ribEoRReceived()) {
@@ -1395,6 +1406,56 @@ void RibBase::processRibInNexthopUpdate(
    * whether the new status completed it.
    */
   maybeRunPendingInitialPathComputation();
+}
+
+/*
+ * Reselects the routes of VRFs that converged before the default VRF.
+ *
+ * processRibInNexthopUpdate() does not mark routes until the default VRF
+ * converges. A VRF that converged earlier, such as a tenant VRF with
+ * controller routes, can therefore hold best paths computed from an older
+ * nexthop state.
+ *
+ * runInitialPathComputation() calls this when the default VRF converges,
+ * before its full sync. It marks every route that is linked to a tracked
+ * nexthop, and arms the FIB batch timer of each VRF that converged before the
+ * default VRF. Those VRFs then reselect the marked routes in one incremental
+ * pass. The full sync of the default VRF clears the marks in the default VRF.
+ * The initial full sync of each VRF that is still pending clears the marks in
+ * that VRF.
+ *
+ * Example: the default VRF waits for EoR while VRF 2 converges from
+ * controller routes. A nexthop IGP cost changes from 10 to 20, and no route
+ * is marked. When the default VRF converges, its full sync reads cost 20, and
+ * VRF 2 reselects its routes with cost 20.
+ *
+ * If no other VRF has converged, as in EBB or a DC RIB with only the default
+ * VRF, this does nothing.
+ */
+void RibBase::reselectVrfsConvergedBeforeDefaultVrf() noexcept {
+  const auto convergedBeforeDefaultVrf = [](const auto& vrfEntry) {
+    return vrfEntry.first != fboss::kDefaultVrf &&
+        vrfEntry.second->ribEoRReceived();
+  };
+  if (nexthopInfoMap_.empty() ||
+      std::none_of(
+          ribVrfs_.begin(), ribVrfs_.end(), convergedBeforeDefaultVrf)) {
+    return;
+  }
+  XLOGF(
+      INFO,
+      "[Initialization] Default VRF converged; reselecting routes of {} tracked nexthops in VRFs that converged earlier",
+      nexthopInfoMap_.size());
+  for (auto& [_, nexthopInfo] : nexthopInfoMap_) {
+    for (auto& routeInfo : nexthopInfo) {
+      routeInfo.getRibEntry().requirePathSelection();
+    }
+  }
+  for (const auto& vrfEntry : ribVrfs_) {
+    if (convergedBeforeDefaultVrf(vrfEntry)) {
+      vrfEntry.second->schedulePrepareFibProgrammingTimer();
+    }
+  }
 }
 
 folly::coro::Task<void> RibBase::monitorRouteChurn() noexcept {
@@ -1840,7 +1901,12 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
     auto pathSelectionStartTime = std::chrono::steady_clock::now();
     auto [bestpathChanged, nexthopChanged] =
         runBestPathSelection(vrf->ribCounters(), ribEntry);
-    if (ribEntry.consumeNexthopResolvabilityChangePending()) {
+    /*
+     * Entries in a VRF that has not converged are marked before its initial
+     * full sync, which reevaluates every entry anyway. Clear the mark, but
+     * count only incremental reevaluations.
+     */
+    if (ribEntry.consumeNexthopResolvabilityChangePending() && !fullSync) {
       RibStats::incrNhtRibResolvabilityChangePrefixReevaluation();
     }
     RibStats::STATS_ribPathSelectionTimeMs.addValue(
@@ -3235,7 +3301,7 @@ void RibBase::applyControllerRouteDelta(
   }
   vrf.setControllerRouteVersion(version);
 
-  if (!pathToPrefixes.empty() && !vrf.ribEoRReceived() &&
+  if ((replaceExisting || !pathToPrefixes.empty()) && !vrf.ribEoRReceived() &&
       !vrf.pendingInitialPathComputation()) {
     vrf.setPendingInitialPathComputation(true);
     asyncScope_.add(co_withExecutor(

@@ -737,6 +737,18 @@ TEST_F(RibFixture, LocalRoutesDoNotStartTenantFibSync) {
   EXPECT_FALSE(fibFuture.isReady());
 }
 
+TEST_F(RibFixture, EmptyControllerSnapshotStartsTenantInitialPathComputation) {
+  constexpr VrfId kTenantVrf{7};
+  TControllerRouteDelta snapshot;
+  snapshot.version() = 1;
+  snapshot.replaceExisting() = true;
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    auto& vrf = rib_->createVrf(kTenantVrf);
+    rib_->applyControllerRouteDelta(kTenantVrf, snapshot);
+    EXPECT_TRUE(vrf.pendingInitialPathComputation());
+  });
+}
+
 TEST_F(RibFixture, FbossTenantFibSyncWaitsForDefaultVrf) {
   constexpr VrfId kTenantVrf{7};
   auto tenantSync = std::make_shared<folly::Promise<folly::Unit>>();
@@ -10871,6 +10883,51 @@ TEST_F(RibNexthopTrackingFixture, ReachabilityAndResolutionAreIndependent) {
       timeseriesCount(RibStats::kNhtRibNexthopReachable));
   EXPECT_EQ(
       reevaluationsBefore + 2,
+      timeseriesCount(RibStats::kNhtRibResolvabilityChangePrefixReevaluation));
+}
+
+TEST_F(
+    RibNexthopTrackingFixture,
+    ResolvabilityChangeBeforeConvergenceIsNotCountedAsReevaluation) {
+  RibStats::initCounters();
+  setNexthopTrackingFeatureFlag(true);
+  rib_->setFibBatchTime(milliseconds(2));
+  auto makeStatus = [](bool isReachable) {
+    return NexthopStatus(
+        {.ip = kPeerAddr1},
+        isReachable,
+        /*igpCost=*/std::nullopt,
+        /*isConnected=*/std::nullopt,
+        /*excludeNexthopWithoutCost=*/false);
+  };
+  updateCacheAndNotifyRib({makeStatus(/*isReachable=*/false)});
+  auto attrs =
+      std::make_shared<facebook::bgp::BgpPath>(*buildBgpPathFields(4, 4, 4, 4));
+  attrs->setNexthop(kPeerAddr1);
+  attrs->publish();
+  sendAnnouncement(
+      PrefixPathIds{{kV4Prefix1, kDefaultPathID}}, iBgpPeer_, attrs);
+  // The route must be linked to the unresolved nexthop before it resolves.
+  WITH_RETRIES({
+    const auto info = rib_->getNexthopInfoForNexthop(kPeerAddr1);
+    ASSERT_EVENTUALLY_TRUE(info.has_value());
+    ASSERT_EVENTUALLY_FALSE(*info->is_resolved_for_selection());
+  });
+  updateCacheAndNotifyRib({makeStatus(/*isReachable=*/true)});
+  WITH_RETRIES({
+    const auto info = rib_->getNexthopInfoForNexthop(kPeerAddr1);
+    ASSERT_EVENTUALLY_TRUE(*info->is_resolved_for_selection());
+  });
+  const auto reevaluationsBefore =
+      timeseriesCount(RibStats::kNhtRibResolvabilityChangePrefixReevaluation);
+
+  auto fibFuture = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  fibFuture.wait();
+
+  EXPECT_NE(nullptr, rib_->getBestPath(kV4Prefix1));
+  EXPECT_EQ(
+      reevaluationsBefore,
       timeseriesCount(RibStats::kNhtRibResolvabilityChangePrefixReevaluation));
 }
 

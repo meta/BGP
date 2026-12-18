@@ -35,6 +35,7 @@
  * processRibInInitialPathComputation().
  */
 #define RibBase_TEST_FRIENDS                             \
+  friend class RibVrfNexthopTest;                        \
   FRIEND_TEST(                                           \
       VrfProgrammingRequestsTest,                        \
       CancelAndJoinTasksStopsEveryVrfOnEventBaseThread); \
@@ -45,6 +46,8 @@
 #include "neteng/fboss/bgp/cpp/lib/BgpStructs.h"
 #include "neteng/fboss/bgp/cpp/rib/RibBB.h"
 #include "neteng/fboss/bgp/cpp/rib/RibVrf.h"
+#undef RibBase_TEST_FRIENDS
+#include "neteng/fboss/bgp/cpp/tests/Utils.h"
 
 namespace facebook::bgp {
 
@@ -74,6 +77,71 @@ class VrfProgrammingRequestsTest : public ::testing::Test {
   MonitoredMPMCQueue<RibOutMessage> ribOutQ_;
   RibBB owner_{{}, config_, std::nullopt, ribInQ_, ribOutQ_, kDevPlatform};
 };
+
+class RibVrfNexthopTest : public ::testing::TestWithParam<bool> {
+ protected:
+  void verifyUpdate(const NexthopStatus& status) {
+    const auto prefix = folly::IPAddress::createNetwork("192.0.2.0/24");
+    cache_->addOrUpdateNextHopStatus(
+        {NexthopStatus({.ip = nexthop_}, /*isReachable=*/true, 10)});
+    auto attrs = std::make_shared<BgpPath>(*buildBgpPathFields(1, 0, 0, 0));
+    attrs->setNexthop(nexthop_);
+    attrs->publish();
+    auto* info = owner_.getNexthopInfo(attrs);
+    ASSERT_NE(nullptr, info);
+
+    auto& vrf = owner_.createVrf(fboss::kDefaultVrf);
+    vrf.processSingleRibInUpdate(
+        peer_, attrs, {prefix, kDefaultPathID}, info, [](RouteInfo& route) {
+          return route.unlinkFromNexthopInfo();
+        });
+    auto& entry = vrf.ribEntries().at(prefix);
+    owner_.runBestPathSelection(vrf.ribCounters(), entry);
+    ASSERT_FALSE(entry.needPathSelection());
+    ASSERT_FALSE(vrf.fibBatchTimer()->isScheduled());
+
+    if (GetParam()) {
+      vrf.markRibEoRReceived();
+    }
+    auto updates = cache_->addOrUpdateNextHopStatus({status});
+    ASSERT_EQ(1, updates.size());
+    owner_.processRibInNexthopUpdate(RibInNexthopUpdate(std::move(updates)));
+
+    EXPECT_EQ(GetParam(), entry.needPathSelection());
+    EXPECT_EQ(GetParam(), vrf.fibBatchTimer()->isScheduled());
+    EXPECT_EQ(status.getIgpCost(), info->getIgpCost());
+    EXPECT_EQ(status.isResolvedForSelection(), info->isResolvedForSelection());
+  }
+
+  const folly::IPAddress nexthop_{"10.0.0.2"};
+  const TinyPeerInfo peer_{nexthop_, 65000, 2, BgpSessionType::IBGP, false};
+  BgpGlobalConfig config_{makeNexthopTrackingTestConfig()};
+  nettools::bgplib::MonitoredBackPressuredQueue<RibInMessage> ribInQ_{
+      nettools::bgplib::kMaxIngressQueueSize};
+  MonitoredMPMCQueue<RibOutMessage> ribOutQ_;
+  std::shared_ptr<NexthopCache> cache_{std::make_shared<NexthopCache>()};
+  RibBB owner_{
+      {},
+      config_,
+      std::nullopt,
+      ribInQ_,
+      ribOutQ_,
+      kDevPlatform,
+      cache_};
+};
+
+TEST_P(RibVrfNexthopTest, CostChangeReselectsAfterDefaultVrfConvergence) {
+  verifyUpdate(NexthopStatus({.ip = nexthop_}, /*isReachable=*/true, 20));
+}
+
+TEST_P(RibVrfNexthopTest, ResolutionChangeReselectsAfterDefaultVrfConvergence) {
+  verifyUpdate(NexthopStatus({.ip = nexthop_}, /*isReachable=*/false));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    DefaultVrfConvergence,
+    RibVrfNexthopTest,
+    ::testing::Bool());
 
 CO_TEST_F(VrfProgrammingRequestsTest, PopsVrfsInPushOrder) {
   RibVrf::VrfProgrammingRequests requests;

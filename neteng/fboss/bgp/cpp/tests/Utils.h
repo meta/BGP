@@ -50,6 +50,32 @@ using facebook::neteng::fboss::bgp_attr::ReceiveLinkBandwidth;
 
 namespace facebook::bgp {
 
+inline BgpGlobalConfig makeNexthopTrackingTestConfig() {
+  return BgpGlobalConfig{
+      65000,
+      folly::IPAddress("10.0.0.1"),
+      folly::IPAddress("10.0.0.1"),
+      std::chrono::seconds(30),
+      std::nullopt,
+      std::nullopt,
+      {},
+      {},
+      std::nullopt, // localConfedAsn
+      ComputeUcmpFromLbwComm{false},
+      0, // ucmpWidth
+      std::nullopt, // ucmpQuantizer
+      ValidateRemoteAs{true},
+      SupportStatefulGr{true},
+      EnableServerSocket{true},
+      AllowLoopbackReflection{false},
+      CountConfedsInAsPathLen{false},
+      std::nullopt, // deviceName
+      std::nullopt, // switchLimitConfig
+      std::nullopt, // dynamicPeerLimit
+      std::nullopt, // streamSubscriberLimit
+      EnableNexthopTracking{true}};
+}
+
 #define REPEAT_N_TIMED(maxTries, sleepTime, ...) \
   {                                              \
     int tries = 0;                               \

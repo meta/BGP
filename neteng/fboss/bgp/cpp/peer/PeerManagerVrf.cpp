@@ -1125,7 +1125,7 @@ void PeerManagerVrf::processPeerEoR(
      * if we have no static and dynamic peers and GR state was not loaded do
      * nothing.
      */
-    if (!owner_.isGrStateLoaded()) {
+    if (!owner_.isGrStateLoaded(vrfId_)) {
       return;
     }
 

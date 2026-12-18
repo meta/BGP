@@ -409,24 +409,12 @@ bool PeerManagerBase::scheduleTimer(
 }
 
 void PeerManagerBase::addPeersToSessionMgr() {
-  /*
-   * [GR State]
-   *
-   * Load Graceful-Restart(GR) state if any. The GR state file only covers the
-   * default VRF.
-   *
-   * TODO_GR_VRF: Save and load the GR state of every VRF.
-   */
   auto grLoadResult = readGrState();
-  const auto saved = grLoadResult.peersByVrf.find(fboss::kDefaultVrf);
-  const bool defaultGrLoaded =
-      grLoadResult.loaded && saved != grLoadResult.peersByVrf.end();
-  if (defaultGrLoaded) {
-    grStateLoaded_ = true;
-    BgpStats::setStatefulGR(true);
-  } else {
-    BgpStats::setStatefulGR(false);
+  grStateLoadedVrfs_.clear();
+  for (const auto& [vrfId, _] : grLoadResult.peersByVrf) {
+    grStateLoadedVrfs_.insert(vrfId);
   }
+  BgpStats::setStatefulGR(grLoadResult.loaded);
 
   /*
    * Delay in milliseconds for starting peer after it is added. This increment
@@ -474,35 +462,31 @@ void PeerManagerBase::addPeersToSessionMgr() {
           peerAddr.str(),
           magic_enum::enum_name(addPeerExpected.error()));
     }
+    const auto grVrfId =
+        peerManagerVrfs_.size() > 1 ? params.vrfId : fboss::kDefaultVrf;
+    auto* vrf = findVrf(grVrfId);
+    if (!vrf) {
+      continue;
+    }
+    const auto saved = grLoadResult.peersByVrf.find(grVrfId);
     /*
-     * Expect to receive EoR from all static peers, if GR capable.
-     * Initialize to false for all static peers if no saved stateful GR state.
-     * If valid saved GR state exists, wait for only saved (stateful) peers.
-     *
-     * TODO_PMTRIZED_VRF: Config peers are always in the default VRF for now
-     * (see Config::getPeeringParamsHelper). Wait for EoR in the peer's VRF.
+     * An absent VRF declaration uses the cold-start wait list. An empty peer
+     * set records that this VRF had no established GR peers at shutdown.
      */
-    if (!defaultGrLoaded) {
+    if (saved == grLoadResult.peersByVrf.end() ||
+        std::any_of(
+            saved->second.begin(), saved->second.end(), [&](const auto& peer) {
+              return peer.peerAddr == peerAddr;
+            })) {
       XLOGF(
           INFO,
-          "[Initialization] Will wait for EoR against {} from config.",
-          peerAddr.str());
-
-      defaultVrf_.getStaticPeerEoRReceived().emplace(
+          "[Initialization] Will wait for EoR against {} in VRF {} from {}.",
+          peerAddr.str(),
+          grVrfId,
+          saved == grLoadResult.peersByVrf.end() ? "config"
+                                                 : "stateful GR file");
+      vrf->getStaticPeerEoRReceived().emplace(
           peerAddr, std::make_pair(false, false));
-    } else {
-      for (const auto& savedBgpPeerId : saved->second) {
-        if (savedBgpPeerId.peerAddr == peerAddr) {
-          XLOGF(
-              INFO,
-              "[Initialization] Will wait for EoR against {} from stateful GR file.",
-              peerAddr.str());
-
-          defaultVrf_.getStaticPeerEoRReceived().emplace(
-              peerAddr, std::make_pair(false, false));
-          break;
-        }
-      }
     }
   }
 
@@ -537,25 +521,24 @@ void PeerManagerBase::addPeersToSessionMgr() {
           peerPrefix.first.str(),
           magic_enum::enum_name(peerAddExpected.error()));
     }
-    if (!defaultGrLoaded) {
+    const auto grVrfId =
+        peerManagerVrfs_.size() > 1 ? params.vrfId : fboss::kDefaultVrf;
+    auto* vrf = findVrf(grVrfId);
+    const auto saved = grLoadResult.peersByVrf.find(grVrfId);
+    if (!vrf || saved == grLoadResult.peersByVrf.end()) {
       continue;
     }
 
-    /*
-     * Mark all previously Established peers belonging to the configured dynanic
-     * peer subnet, to wait for EOR.
-     *
-     * TODO_PMTRIZED_VRF: Wait for EoR in the peer's VRF.
-     */
     for (const auto& savedBgpPeerId : saved->second) {
       if (savedBgpPeerId.peerAddr.inSubnet(
               peerPrefix.first, peerPrefix.second)) {
         XLOGF(
             INFO,
-            "[Initialization] Will wait for EoR against {} from stateful GR file.",
-            savedBgpPeerId.peerAddr.str());
+            "[Initialization] Will wait for EoR against {} in VRF {} from stateful GR file.",
+            savedBgpPeerId.peerAddr.str(),
+            grVrfId);
 
-        defaultVrf_.getDynamicPeerEoRReceived().emplace(
+        vrf->getDynamicPeerEoRReceived().emplace(
             savedBgpPeerId, std::make_pair(false, false));
       }
     }
@@ -2312,16 +2295,19 @@ folly::coro::Task<void> PeerManagerBase::sessionTerminated(
   co_return;
 }
 
-void PeerManagerBase::maybeFinishRibInitialPathComputation(
-    VrfId vrfId) noexcept {
-  // TODO_GR_VRF: Wait for every VRF once the GR state file covers them.
-  if (vrfId != fboss::kDefaultVrf) {
+void PeerManagerBase::maybeFinishRibInitialPathComputation(VrfId) noexcept {
+  /*
+   * Finish once. A VRF created later can notify RIB after a shutdown has
+   * saved a new GR snapshot; running again would delete that snapshot.
+   */
+  if (startupGrFinished_ || !startupVrfsConverged()) {
     return;
   }
+  startupGrFinished_ = true;
 
   /*
    * Remove the GR state file only now, once the initial RIB computation of
-   * the default VRF has been triggered, and not when it is read at startup.
+   * every startup VRF has been triggered, and not when it is read at startup.
    *
    * Despite its name, the file carries no Graceful Restart state that BGP++
    * relies on: it does not track whether peers are still in GR helper mode or
@@ -2329,6 +2315,9 @@ void PeerManagerBase::maybeFinishRibInitialPathComputation(
    * to wait for EoR from before computing the RIB: the peers that were
    * Established and GR capable at the last clean shutdown, instead of every
    * configured static peer (see addPeersToSessionMgr()).
+   *
+   * VRFs created after startup wait lists are built have no startup EOR
+   * wait list and must not hold this barrier or the restarting state forever.
    *
    * That wait list stays valid until the initial RIB computation. If bgpd
    * restarts before this point, e.g. back-to-back restarts a few seconds apart

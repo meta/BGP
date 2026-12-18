@@ -667,14 +667,14 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
     return peerAddrToIds_;
   }
 
-  bool isGrStateLoaded() const noexcept {
-    return grStateLoaded_;
+  bool isGrStateLoaded(VrfId vrfId) const noexcept {
+    return grStateLoadedVrfs_.contains(vrfId);
   }
 
   /*
    * Process-wide follow-up to PeerManagerVrf::notifyRibInitialPathComputation
-   * for @vrfId. Once the default VRF has notified RIB, removes the GR state
-   * file and leaves the GR restarting state.
+   * for @vrfId. Removes the GR state file and leaves the global restarting
+   * state once the startup VRFs have converged.
    */
   void maybeFinishRibInitialPathComputation(VrfId vrfId) noexcept;
 
@@ -1365,9 +1365,11 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   folly::F14FastMap<std::string, uint32_t> livePeerGroups_;
 
   bool grStateSaved_{false};
-  bool grStateLoaded_{false};
+  folly::F14FastSet<VrfId> grStateLoadedVrfs_;
   // VRFs with peers when addPeersToSessionMgr() built the EOR wait lists.
   folly::F14FastSet<VrfId> startupVrfIds_;
+  // Set once startup GR finishes; see maybeFinishRibInitialPathComputation().
+  bool startupGrFinished_{false};
 
   // Connection retry params
   const std::chrono::milliseconds minConnRetryDur_;

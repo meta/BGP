@@ -14,6 +14,17 @@
  * limitations under the License.
  */
 
+namespace facebook::bgp {
+class PeerManagerTestFixture_StatefulGrLateVrfDoesNotBlockRestart_Test;
+class PeerManagerTestFixture_StatefulGrVrfWithoutPeersDoesNotBlockSave_Test;
+} // namespace facebook::bgp
+
+#define FiberBgpPeerManager_TEST_FRIENDS                                \
+  friend class facebook::bgp::                                          \
+      PeerManagerTestFixture_StatefulGrLateVrfDoesNotBlockRestart_Test; \
+  friend class facebook::bgp::                                          \
+      PeerManagerTestFixture_StatefulGrVrfWithoutPeersDoesNotBlockSave_Test;
+
 #define SessionManager_TEST_FRIENDS \
   FRIEND_TEST(PeerManagerTestFixture, SharedAdjRibOutGroupNameTest);
 
@@ -39,8 +50,16 @@
   FRIEND_TEST(                                                                 \
       PeerManagerTestFixture, StatefulGrBbDefaultSnapshotAndConvergence);      \
   FRIEND_TEST(PeerManagerTestFixture, StatefulGrBbLegacyReader);               \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrBbLegacyLoadedState);          \
   FRIEND_TEST(PeerManagerTestFixture, StatefulGrMultiVrfRoundTrip);            \
   FRIEND_TEST(PeerManagerTestFixture, StatefulGrDefaultSnapshotFormat);        \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrMixedPeerVrfFormat);           \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrLegacyVrfIsolation);           \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrEmptyVrfMetadata);             \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrRemovedVrfIgnored);            \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrPartialVrfConvergence);        \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrLateVrfDoesNotBlockRestart);   \
+  FRIEND_TEST(PeerManagerTestFixture, StatefulGrLateVrfKeepsSavedSnapshot);    \
   FRIEND_TEST(PeerManagerTestFixture, StatefulGrMalformedFileRejected);        \
   FRIEND_TEST(PeerManagerTestFixture, MultipleFlapTest);                       \
   FRIEND_TEST(PeerManagerTestFixture, LivePeerGroupsRefcountTest);             \
@@ -1265,6 +1284,8 @@ TEST_F(PeerManagerTestFixture, StatefulGrVrfWithoutPeersDoesNotBlockSave) {
   ASSERT_TRUE(defaultVrf.isRibInitPathComputationNotified());
   ASSERT_FALSE(vrfWithoutPeers.isRibInitPathComputationNotified());
   EXPECT_TRUE(peerMgr->startupVrfsConverged());
+  EXPECT_FALSE(isGrStateExists());
+  EXPECT_FALSE(peerMgr->getSessionManager()->isRestarting_.load());
   peerMgr->saveGrState();
   const auto saved = peerMgr->readGrState();
   ASSERT_TRUE(saved.loaded);
@@ -1400,6 +1421,29 @@ TEST_F(PeerManagerTestFixture, StatefulGrBbLegacyReader) {
   EXPECT_TRUE(peerMgr.readGrState().loaded);
 }
 
+TEST_F(PeerManagerTestFixture, StatefulGrBbLegacyLoadedState) {
+  auto config = getConfig(true, false);
+  PeerManagerBB peerMgr{
+      std::make_shared<ConfigManager>(config),
+      nullptr,
+      ribInQ_,
+      ribOutQ_,
+      nbrRouteChangeQ_};
+  peerMgr.setSessionManager(
+      std::make_shared<SessionManager>(*config->getBgpGlobalConfig()));
+  createGrState({kPeerId3});
+  peerMgr.grStateLoadedVrfs_.insert(5);
+  peerMgr.addPeersToSessionMgr();
+  EXPECT_TRUE(peerMgr.isGrStateLoaded(fboss::kDefaultVrf));
+  EXPECT_FALSE(peerMgr.isGrStateLoaded(5));
+  EXPECT_EQ(1, peerMgr.getDefaultVrf().getStaticPeerEoRReceived().size());
+
+  EXPECT_TRUE(isGrStateExists());
+  peerMgr.getDefaultVrf().processPeerEoR(kPeerId3);
+  EXPECT_TRUE(peerMgr.getDefaultVrf().isRibInitPathComputationNotified());
+  EXPECT_FALSE(isGrStateExists());
+}
+
 TEST_F(PeerManagerTestFixture, StatefulGrMultiVrfRoundTrip) {
   createGrState({kPeerId4});
   auto peerMgr = setupMockPeerManager(
@@ -1449,6 +1493,223 @@ TEST_F(PeerManagerTestFixture, StatefulGrMultiVrfRoundTrip) {
               kPeerId4.peerAddr.str(),
               kPeerId4.remoteBgpId,
               otherVrfId)));
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrMixedPeerVrfFormat) {
+  const VrfId otherVrfId{5};
+  for (const int formatCase : {0, 1, 2}) {
+    SCOPED_TRACE(formatCase);
+    const bool hasDefaultPeer = formatCase != 2;
+    ASSERT_TRUE(writeGrSnapshotForTest(
+        fmt::format(
+            "{}\n{}{}{} {} {}\n{}",
+            grSnapshotTimeForTest(),
+            formatCase == 0 ? "vrfs 0 5\n" : "",
+            hasDefaultPeer
+                ? fmt::format(
+                      "{} {}\n", kPeerId3.peerAddr.str(), kPeerId3.remoteBgpId)
+                : "",
+            kPeerId4.peerAddr.str(),
+            kPeerId4.remoteBgpId,
+            otherVrfId,
+            kGrStateFileTermination)));
+    auto peerMgr = setupMockPeerManager(
+        true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+    peerMgr->addPeersToSessionMgr();
+    auto& defaultVrf = peerMgr->getDefaultVrf();
+    const auto reloaded = peerMgr->readGrState();
+    ASSERT_TRUE(reloaded.loaded);
+    EXPECT_EQ(
+        std::unordered_set<BgpPeerId>{kPeerId4},
+        reloaded.peersByVrf.at(otherVrfId));
+    EXPECT_EQ(nullptr, peerMgr->findVrf(otherVrfId));
+    EXPECT_EQ(hasDefaultPeer, peerMgr->isGrStateLoaded(fboss::kDefaultVrf));
+    EXPECT_EQ(
+        hasDefaultPeer ? 1 : 2, defaultVrf.getStaticPeerEoRReceived().size());
+    defaultVrf.processPeerEoR(kPeerId4);
+    EXPECT_FALSE(defaultVrf.isRibInitPathComputationNotified());
+    defaultVrf.processPeerEoR(kPeerId3);
+    EXPECT_TRUE(defaultVrf.isRibInitPathComputationNotified());
+    EXPECT_FALSE(isGrStateExists());
+  }
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrLegacyVrfIsolation) {
+  createGrState({kPeerId3});
+  auto peerMgr = setupMockPeerManager(
+      true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+  const VrfId otherVrfId{5};
+  auto& otherVrf = peerMgr->createVrf(otherVrfId, /*publishStats=*/false);
+  peerMgr->createAndScheduleTimers();
+  peerMgr->addPeersToSessionMgr();
+
+  EXPECT_TRUE(peerMgr->isGrStateLoaded(fboss::kDefaultVrf));
+  EXPECT_FALSE(peerMgr->isGrStateLoaded(otherVrfId));
+  const auto reloaded = peerMgr->readGrState();
+  ASSERT_TRUE(reloaded.loaded);
+  ASSERT_EQ(1, reloaded.peersByVrf.size());
+  EXPECT_EQ(
+      std::unordered_set<BgpPeerId>{kPeerId3},
+      reloaded.peersByVrf.at(fboss::kDefaultVrf));
+
+  otherVrf.processPeerEoR(kPeerId3);
+  EXPECT_FALSE(otherVrf.isRibInitPathComputationNotified());
+  EXPECT_FALSE(peerMgr->getDefaultVrf().isRibInitPathComputationNotified());
+  EXPECT_TRUE(isGrStateExists());
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrEmptyVrfMetadata) {
+  const VrfId otherVrfId{5};
+  ASSERT_TRUE(writeGrSnapshotForTest(
+      fmt::format(
+          "{}\nvrfs {} {}\n{} {} {}\n{}",
+          grSnapshotTimeForTest(),
+          fboss::kDefaultVrf,
+          otherVrfId,
+          kPeerId3.peerAddr.str(),
+          kPeerId3.remoteBgpId,
+          fboss::kDefaultVrf,
+          kGrStateFileTermination)));
+  auto peerMgr = setupMockPeerManager(
+      true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+  auto& otherVrf = peerMgr->createVrf(otherVrfId, /*publishStats=*/false);
+  peerMgr->createAndScheduleTimers();
+  peerMgr->addPeersToSessionMgr();
+  ASSERT_TRUE(peerMgr->isGrStateLoaded(otherVrfId));
+  ASSERT_TRUE(otherVrf.getStaticPeerEoRReceived().empty());
+  ASSERT_TRUE(otherVrf.getDynamicPeerEoRReceived().empty());
+
+  otherVrf.processPeerEoR(kPeerId3);
+
+  EXPECT_TRUE(otherVrf.isRibInitPathComputationNotified());
+  EXPECT_FALSE(peerMgr->getDefaultVrf().isRibInitPathComputationNotified());
+  EXPECT_TRUE(isGrStateExists());
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrRemovedVrfIgnored) {
+  const VrfId removedVrfId{5};
+  ASSERT_TRUE(writeGrSnapshotForTest(
+      fmt::format(
+          "{}\nvrfs {} {}\n{} {} {}\n{} {} {}\n{}",
+          grSnapshotTimeForTest(),
+          fboss::kDefaultVrf,
+          removedVrfId,
+          kPeerId3.peerAddr.str(),
+          kPeerId3.remoteBgpId,
+          fboss::kDefaultVrf,
+          kPeerId4.peerAddr.str(),
+          kPeerId4.remoteBgpId,
+          removedVrfId,
+          kGrStateFileTermination)));
+  auto peerMgr = setupMockPeerManager(
+      true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+  peerMgr->addPeersToSessionMgr();
+  auto& defaultVrf = peerMgr->getDefaultVrf();
+
+  EXPECT_EQ(nullptr, peerMgr->findVrf(removedVrfId));
+  EXPECT_TRUE(peerMgr->isGrStateLoaded(fboss::kDefaultVrf));
+  ASSERT_EQ(1, defaultVrf.getStaticPeerEoRReceived().size());
+  defaultVrf.processPeerEoR(kPeerId3);
+  EXPECT_TRUE(defaultVrf.isRibInitPathComputationNotified());
+  EXPECT_FALSE(isGrStateExists());
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrPartialVrfConvergence) {
+  for (const bool defaultFirst : {false, true}) {
+    SCOPED_TRACE(defaultFirst);
+    ASSERT_TRUE(writeGrSnapshotForTest(
+        fmt::format(
+            "{}\nvrfs 0 5\n{} {}\n{}",
+            grSnapshotTimeForTest(),
+            kPeerId3.peerAddr.str(),
+            kPeerId3.remoteBgpId,
+            kGrStateFileTermination)));
+    std::string previousSnapshot;
+    ASSERT_TRUE(folly::readFile(FLAGS_gr_state_file.c_str(), previousSnapshot));
+    auto peerMgr = setupMockPeerManager(
+        true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+    auto& defaultVrf = peerMgr->getDefaultVrf();
+    auto& otherVrf = peerMgr->createVrf(VrfId{5}, /*publishStats=*/false);
+    otherVrf.getDynamicPeerEoRReceived().emplace(
+        kPeerId4, std::make_pair(false, false));
+    peerMgr->createAndScheduleTimers();
+    peerMgr->addPeersToSessionMgr();
+    auto& first = defaultFirst ? defaultVrf : otherVrf;
+    auto& second = defaultFirst ? otherVrf : defaultVrf;
+
+    first.notifyRibInitialPathComputation(/*timerFired=*/false);
+    EXPECT_TRUE(isGrStateExists());
+    peerMgr->saveGrState();
+    const auto reloaded = peerMgr->readGrState();
+    ASSERT_TRUE(reloaded.loaded);
+    ASSERT_EQ(2, reloaded.peersByVrf.size());
+    EXPECT_EQ(
+        std::unordered_set<BgpPeerId>{kPeerId3},
+        reloaded.peersByVrf.at(fboss::kDefaultVrf));
+    EXPECT_TRUE(reloaded.peersByVrf.at(VrfId{5}).empty());
+    std::string currentSnapshot;
+    ASSERT_TRUE(folly::readFile(FLAGS_gr_state_file.c_str(), currentSnapshot));
+    EXPECT_EQ(previousSnapshot, currentSnapshot);
+
+    second.notifyRibInitialPathComputation(/*timerFired=*/true);
+    EXPECT_FALSE(isGrStateExists());
+    EXPECT_TRUE(defaultVrf.isRibInitPathComputationNotified());
+    EXPECT_TRUE(otherVrf.isRibInitPathComputationNotified());
+  }
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrLateVrfDoesNotBlockRestart) {
+  for (const bool addBeforeConvergence : {false, true}) {
+    SCOPED_TRACE(addBeforeConvergence);
+    createGrState({kPeerId3});
+    auto peerMgr = setupMockPeerManager(
+        true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+    peerMgr->addPeersToSessionMgr();
+    peerMgr->createAndScheduleTimers();
+    auto& defaultVrf = peerMgr->getDefaultVrf();
+    defaultVrf.getEstablishedGrPeers().insert(kPeerId3);
+    ASSERT_TRUE(peerMgr->getSessionManager()->isRestarting_.load());
+    if (addBeforeConvergence) {
+      peerMgr->createVrf(VrfId{5}, /*publishStats=*/false);
+    }
+
+    defaultVrf.processPeerEoR(kPeerId3);
+    ASSERT_TRUE(defaultVrf.isRibInitPathComputationNotified());
+    EXPECT_FALSE(isGrStateExists());
+    EXPECT_FALSE(peerMgr->getSessionManager()->isRestarting_.load());
+    auto& lateVrf = peerMgr->createVrf(VrfId{5}, /*publishStats=*/false);
+    EXPECT_EQ(nullptr, lateVrf.getEorTimer());
+    lateVrf.processPeerEoR(kPeerId4);
+    EXPECT_FALSE(lateVrf.isRibInitPathComputationNotified());
+
+    peerMgr->saveGrState();
+    const auto saved = peerMgr->readGrState();
+    ASSERT_TRUE(saved.loaded);
+    EXPECT_EQ(
+        std::unordered_set<BgpPeerId>{kPeerId3},
+        saved.peersByVrf.at(fboss::kDefaultVrf));
+    EXPECT_TRUE(saved.peersByVrf.at(VrfId{5}).empty());
+  }
+}
+
+TEST_F(PeerManagerTestFixture, StatefulGrLateVrfKeepsSavedSnapshot) {
+  createGrState({kPeerId3});
+  auto peerMgr = setupMockPeerManager(
+      true /* includeStaticPeer */, false /* includeDynamicShivPeer */);
+  peerMgr->addPeersToSessionMgr();
+  peerMgr->createAndScheduleTimers();
+  auto& defaultVrf = peerMgr->getDefaultVrf();
+  defaultVrf.getEstablishedGrPeers().insert(kPeerId3);
+  defaultVrf.processPeerEoR(kPeerId3);
+  ASSERT_FALSE(isGrStateExists());
+  auto& lateVrf = peerMgr->createVrf(VrfId{5}, /*publishStats=*/false);
+  peerMgr->saveGrState();
+  ASSERT_TRUE(isGrStateExists());
+
+  lateVrf.notifyRibInitialPathComputation(/*timerFired=*/false);
+
+  EXPECT_TRUE(lateVrf.isRibInitPathComputationNotified());
+  EXPECT_TRUE(isGrStateExists());
 }
 
 TEST_F(PeerManagerTestFixture, StatefulGrMalformedFileRejected) {

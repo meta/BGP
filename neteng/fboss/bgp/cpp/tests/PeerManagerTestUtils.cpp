@@ -1078,9 +1078,9 @@ void PeerManagerTestFixture::runEoRTest(
 
       // Order of addresses in file is immaterial.
       auto grLoadResult = peerMgr->readGrState();
-      ASSERT_NE(nullptr, grLoadResult.peers);
+      ASSERT_TRUE(grLoadResult.loaded);
       std::unordered_set<BgpPeerId> expectedPeers = {kPeerId3, kPeerId4};
-      EXPECT_EQ(expectedPeers, *(grLoadResult.peers));
+      EXPECT_EQ(expectedPeers, grLoadResult.peersByVrf.at(fboss::kDefaultVrf));
 
       folly::collectAll(sessionDownFuture1, sessionDownFuture2).get();
 

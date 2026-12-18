@@ -211,11 +211,12 @@ struct StreamSubscriber {
 };
 
 struct GrLoadResult {
-  bool loaded;
-  std::unique_ptr<std::unordered_set<nettools::bgplib::BgpPeerId>> peers;
+  bool loaded{};
+  folly::F14FastMap<VrfId, std::unordered_set<nettools::bgplib::BgpPeerId>>
+      peersByVrf;
 
   static GrLoadResult NotLoaded(void) {
-    return {.loaded = false, .peers = nullptr};
+    return {.loaded = false, .peersByVrf = {}};
   }
 };
 
@@ -1164,8 +1165,19 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   folly::coro::Task<void> updateIngressEgressPolicyNamesForUpdateGroups(
       std::unique_ptr<PeerToPolicyMap> peerToPolicyNames);
 
-  // Read saved GR state. Returns nullptr if no valid previous state exits.
+  // Read saved GR state; loaded is false if invalid.
   GrLoadResult readGrState() const noexcept;
+
+  /*
+   * True once the default VRF and every remaining startup VRF have notified
+   * RIB. Startup VRFs are the VRFs with peers when the startup EOR wait lists
+   * were built; see setStartupVrfs(). VRFs without peers and VRFs created later
+   * never block this check.
+   */
+  bool startupVrfsConverged() const noexcept;
+
+  // Record the startup VRFs; see startupVrfsConverged().
+  void setStartupVrfs(const folly::F14FastSet<VrfId>& vrfsWithPeers);
 
   /**
    * @brief Creates and initializes peering parameters for thrift stream
@@ -1354,6 +1366,8 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
 
   bool grStateSaved_{false};
   bool grStateLoaded_{false};
+  // VRFs with peers when addPeersToSessionMgr() built the EOR wait lists.
+  folly::F14FastSet<VrfId> startupVrfIds_;
 
   // Connection retry params
   const std::chrono::milliseconds minConnRetryDur_;

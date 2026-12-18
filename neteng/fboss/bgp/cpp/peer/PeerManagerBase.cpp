@@ -20,6 +20,7 @@
 
 #include <boost/filesystem.hpp>
 #include <boost/lexical_cast.hpp>
+#include <folly/Conv.h>
 #include <folly/FileUtil.h>
 #include <folly/IPAddress.h>
 #include <folly/Likely.h>
@@ -417,7 +418,10 @@ void PeerManagerBase::addPeersToSessionMgr() {
    * TODO_GR_VRF: Save and load the GR state of every VRF.
    */
   auto grLoadResult = readGrState();
-  if (grLoadResult.loaded) {
+  const auto saved = grLoadResult.peersByVrf.find(fboss::kDefaultVrf);
+  const bool defaultGrLoaded =
+      grLoadResult.loaded && saved != grLoadResult.peersByVrf.end();
+  if (defaultGrLoaded) {
     grStateLoaded_ = true;
     BgpStats::setStatefulGR(true);
   } else {
@@ -430,6 +434,9 @@ void PeerManagerBase::addPeersToSessionMgr() {
    */
   std::chrono::milliseconds startDelay{0};
 
+  // VRFs of the configured static and dynamic peers.
+  folly::F14FastSet<VrfId> vrfsWithPeers;
+
   /*
    * [Static Peers]
    *
@@ -441,6 +448,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
   const auto& peerToConfigs = config->getPeerToConfig();
   for (const auto& [peerAddr, peerConfigPtr] : peerToConfigs) {
     auto params = config->getPeeringParamsForPeer(*peerConfigPtr);
+    vrfsWithPeers.insert(params.vrfId);
     const auto startAfterDelay = startDelay;
 
     // Increment delay for subsequent peer addition
@@ -474,7 +482,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
      * TODO_PMTRIZED_VRF: Config peers are always in the default VRF for now
      * (see Config::getPeeringParamsHelper). Wait for EoR in the peer's VRF.
      */
-    if (!grLoadResult.loaded) {
+    if (!defaultGrLoaded) {
       XLOGF(
           INFO,
           "[Initialization] Will wait for EoR against {} from config.",
@@ -483,7 +491,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
       defaultVrf_.getStaticPeerEoRReceived().emplace(
           peerAddr, std::make_pair(false, false));
     } else {
-      for (const auto& savedBgpPeerId : *(grLoadResult.peers)) {
+      for (const auto& savedBgpPeerId : saved->second) {
         if (savedBgpPeerId.peerAddr == peerAddr) {
           XLOGF(
               INFO,
@@ -518,6 +526,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
   auto dynamicPeerToConfigs = config->getDynamicPeerToConfig();
   for (const auto& [peerPrefix, peerConfigPtr] : dynamicPeerToConfigs) {
     auto params = config->getPeeringParamsForDynamicPeer(*peerConfigPtr);
+    vrfsWithPeers.insert(params.vrfId);
     auto peerAddExpected = sessionMgr_->addDynamicPeer(peerPrefix, params);
 
     if (peerAddExpected.hasError()) {
@@ -528,7 +537,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
           peerPrefix.first.str(),
           magic_enum::enum_name(peerAddExpected.error()));
     }
-    if (!grLoadResult.loaded) {
+    if (!defaultGrLoaded) {
       continue;
     }
 
@@ -538,7 +547,7 @@ void PeerManagerBase::addPeersToSessionMgr() {
      *
      * TODO_PMTRIZED_VRF: Wait for EoR in the peer's VRF.
      */
-    for (const auto& savedBgpPeerId : *(grLoadResult.peers)) {
+    for (const auto& savedBgpPeerId : saved->second) {
       if (savedBgpPeerId.peerAddr.inSubnet(
               peerPrefix.first, peerPrefix.second)) {
         XLOGF(
@@ -552,8 +561,30 @@ void PeerManagerBase::addPeersToSessionMgr() {
     }
   }
 
+  setStartupVrfs(vrfsWithPeers);
+
   BgpStats::logInitializationEvent(
       "PeerManager", BgpInitializationEvent::PEER_INFO_LOADED);
+}
+
+void PeerManagerBase::setStartupVrfs(
+    const folly::F14FastSet<VrfId>& vrfsWithPeers) {
+  /*
+   * A VRF joins the startup barrier only if it has peers to wait for: a
+   * configured static or dynamic peer, or a startup EOR wait list. A VRF
+   * without peers receives no EOR and notifies RIB only when its EOR timer
+   * expires. It must not delay the GR save by eor_time_s. Its routes do not
+   * wait for this barrier: RIB starts the initial path computation of the VRF
+   * when the first Controller routes arrive.
+   */
+  startupVrfIds_.clear();
+  for (auto& [vrfId, vrf] : peerManagerVrfs_) {
+    if (vrfsWithPeers.contains(vrfId) ||
+        !vrf->getStaticPeerEoRReceived().empty() ||
+        !vrf->getDynamicPeerEoRReceived().empty()) {
+      startupVrfIds_.insert(vrfId);
+    }
+  }
 }
 
 folly::coro::Task<folly::Expected<folly::Unit, FiberBgpPeerManager::ErrorCode>>
@@ -3072,21 +3103,32 @@ void PeerManagerBase::updateEntryStats(
   stats.total_shadow_rib_entries() = vrf->getShadowRibEntries().size();
 }
 
+bool PeerManagerBase::startupVrfsConverged() const noexcept {
+  return std::all_of(
+      peerManagerVrfs_.begin(),
+      peerManagerVrfs_.end(),
+      [this](const auto& entry) {
+        const auto& [vrfId, vrf] = entry;
+        const bool isStartupVrf =
+            vrfId == fboss::kDefaultVrf || startupVrfIds_.contains(vrfId);
+        return !isStartupVrf || vrf->isRibInitPathComputationNotified();
+      });
+}
+
+/*
+ * Capture the established GR peers on the event-base thread so session and VRF
+ * updates cannot change the peer sets while the snapshot is assembled.
+ */
 void PeerManagerBase::saveGrState() {
   evb_.runImmediatelyOrRunInEventBaseThreadAndWait([this] {
-    std::ofstream grFile;
-
     if (!configManager_->getConfig()->getBgpGlobalConfig()->supportStatefulGr) {
       XLOG(INFO, "Stateful GR disabled");
       return;
     }
 
     /*
-     * We will save only once. We need to save before sessions are brought down,
-     * For SIGTERM (bgp updation) this method will be called only once.
-     * For call to restartSessionsAndExit (agent updation) this method will be
-     * called twice, once before sessions go down and once after SIGTERM is
-     * raised. Ignoring the 2nd call.
+     * Save before sessions terminate. A later SIGTERM must not replace this
+     * snapshot with the cleared peer sets.
      */
     if (grStateSaved_) {
       XLOG(INFO, "GR state file was already saved");
@@ -3094,22 +3136,13 @@ void PeerManagerBase::saveGrState() {
     }
     grStateSaved_ = true;
     /*
-     * If we have not yet notified RIB about EOR and we are trying to
-     * terminate, there is no need to store GR state information.
-     *
-     * TODO_GR_VRF: The file only covers the default VRF. Save the GR state of
-     * every VRF.
+     * A restart during convergence must reuse the previous snapshot rather than
+     * replace it with the partial peer sets learned during this startup.
      */
-    if (!defaultVrf_.isRibInitPathComputationNotified()) {
+    if (!startupVrfsConverged()) {
       XLOG(
           INFO,
-          "Daemon restarting before reaching stable state. Not saving GR state");
-      return;
-    }
-
-    grFile.open(FLAGS_gr_state_file, std::ios::out | std::ios::trunc);
-    if (!grFile.is_open()) {
-      XLOG(ERR, "Could not open GR state file for writing");
+          "Daemon restarting before startup VRFs converged. Keeping previous GR state");
       return;
     }
 
@@ -3117,117 +3150,151 @@ void PeerManagerBase::saveGrState() {
         std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch())
             .count();
-
-    // Start with epoch time
-    grFile << nowInSec << "\n";
-
-    // All the established GR peers of the default VRF
-    for (const auto& peerId : defaultVrf_.getEstablishedGrPeers()) {
-      grFile << peerId.peerAddr.str() << " " << peerId.remoteBgpId << "\n";
+    std::string grState = fmt::format("{}\n", nowInSec);
+    /*
+     * Peer records are "address remoteBgpId [vrfId]". Omitting vrfId means the
+     * default VRF and preserves the legacy default-only file format. Multi-VRF
+     * files also declare every VRF in a "vrfs ..." line, including those with
+     * no established peers. Startup can distinguish an empty saved peer set
+     * from an absent scope that needs a cold-start EOR wait list.
+     */
+    const bool multiVrf = peerManagerVrfs_.size() != 1;
+    if (multiVrf) {
+      grState += "vrfs";
+      for (const auto& [vrfId, _] : peerManagerVrfs_) {
+        grState += fmt::format(" {}", vrfId);
+      }
+      grState += '\n';
     }
-
-    // Sign termination (signature) to indicate properly terminated.
-    grFile << kGrStateFileTermination;
-    grFile.close();
-    XLOGF(INFO, "Saved GR state to {}", FLAGS_gr_state_file);
+    for (const auto& [vrfId, vrf] : peerManagerVrfs_) {
+      for (const auto& peerId : vrf->getEstablishedGrPeers()) {
+        if (vrfId == fboss::kDefaultVrf) {
+          grState +=
+              fmt::format("{} {}\n", peerId.peerAddr.str(), peerId.remoteBgpId);
+        } else {
+          grState += fmt::format(
+              "{} {} {}\n", peerId.peerAddr.str(), peerId.remoteBgpId, vrfId);
+        }
+      }
+    }
+    grState += kGrStateFileTermination;
+    try {
+      // An interrupted write must not leave a partially replaced GR snapshot.
+      folly::writeFileAtomic(FLAGS_gr_state_file, grState);
+      XLOGF(INFO, "Saved GR state to {}", FLAGS_gr_state_file);
+    } catch (const std::exception& ex) {
+      XLOGF(
+          ERR,
+          "Could not write GR state file {}: {}",
+          FLAGS_gr_state_file,
+          folly::exceptionStr(ex));
+    }
   });
 }
 
+/*
+ * Accept both legacy default-only records and VRF-scoped records. Keep saved
+ * VRF IDs even if those VRFs are no longer configured; startup decides which
+ * scopes apply to the current peers without reassigning saved peer identities.
+ * Any invalid record rejects the whole snapshot so startup can use its
+ * cold-start EOR wait lists instead of incomplete saved state.
+ */
 GrLoadResult PeerManagerBase::readGrState() const noexcept {
-  std::string line;
-  std::vector<std::string> lines;
-  std::ifstream grFile;
-
   if (!configManager_->getConfig()->getBgpGlobalConfig()->supportStatefulGr) {
     XLOG(INFO, "Stateful GR disabled");
     return GrLoadResult::NotLoaded();
   }
-
-  grFile.open(FLAGS_gr_state_file);
+  std::ifstream grFile(FLAGS_gr_state_file);
   if (!grFile.is_open()) {
-    XLOGF(
-        INFO,
-        "Could not open GR state file {} for reading",
-        FLAGS_gr_state_file);
+    XLOGF(INFO, "Could not open GR state file {}", FLAGS_gr_state_file);
     return GrLoadResult::NotLoaded();
   }
-
-  const auto nowInSec = std::chrono::duration_cast<std::chrono::seconds>(
-                            std::chrono::system_clock::now().time_since_epoch())
-                            .count();
-
+  std::vector<std::string> lines;
+  std::string line;
   while (getline(grFile, line)) {
     lines.emplace_back(line);
   }
-  grFile.close();
-
-  if (lines.size() < 2) {
-    XLOGF(ERR, "Invalid lines size {}", lines.size());
+  // The timestamp and final marker delimit a complete snapshot, even if empty.
+  if (grFile.bad() || lines.size() < 2 ||
+      lines.back() != kGrStateFileTermination) {
+    XLOG(
+        ERR,
+        "GR state file is incomplete or has an invalid termination marker");
+    return GrLoadResult::NotLoaded();
+  }
+  const auto nowInSec = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+  const auto storeTimeInSec = folly::tryTo<int64_t>(lines.front());
+  if (!storeTimeInSec || *storeTimeInSec < 0 || nowInSec < *storeTimeInSec ||
+      nowInSec - *storeTimeInSec > FLAGS_validity_time_stateful_gr_s) {
+    XLOG(ERR, "GR state file has an invalid or stale timestamp");
     return GrLoadResult::NotLoaded();
   }
 
-  if (lines.back() != kGrStateFileTermination) {
-    XLOGF(ERR, "Invalid last line: {}", lines.back());
-    return GrLoadResult::NotLoaded();
-  }
-
-  auto storeTimeInSec = std::stol(lines[0], nullptr, 10);
-  if ((nowInSec < storeTimeInSec) ||
-      ((nowInSec - storeTimeInSec) > FLAGS_validity_time_stateful_gr_s)) {
-    XLOG(INFO, "Stale GR state file for reading");
-    return GrLoadResult::NotLoaded();
-  }
-
-  auto establishedPeers = std::make_unique<std::unordered_set<BgpPeerId>>();
-
-  // Remove header time stamp and tail signature
-  lines.pop_back();
-  lines.erase(lines.begin());
-
-  if (lines.size() == 0) {
-    XLOG(WARN, "GR state file contains no peers");
-  }
-
-  for (const auto& peerAddrStr : lines) {
-    std::vector<std::string> peerElems;
-    folly::split(' ', peerAddrStr, peerElems);
-
-    if (peerElems.size() != 2) {
-      // We can not trust this file
-      XLOG(ERR, "GR state file has invalid peerId details");
+  GrLoadResult result{.loaded = true, .peersByVrf = {}};
+  /*
+   * Without a VRF declaration, peer records define the saved scopes. With a
+   * declaration, pre-create empty scopes and require every peer to belong to
+   * one of them, preserving the distinction between absent and empty VRFs.
+   */
+  bool declaredVrfs = false;
+  for (size_t i = 1; i + 1 < lines.size(); ++i) {
+    std::vector<std::string> elems;
+    folly::split(' ', lines[i], elems);
+    if (!elems.empty() && elems[0] == "vrfs") {
+      if (i != 1 || elems.size() < 2) {
+        XLOGF(
+            ERR, "GR state file has an invalid VRF declaration: {}", lines[i]);
+        return GrLoadResult::NotLoaded();
+      }
+      declaredVrfs = true;
+      for (size_t vrfIndex = 1; vrfIndex < elems.size(); ++vrfIndex) {
+        const auto parsedVrf = folly::tryTo<VrfId>(elems[vrfIndex]);
+        if (!parsedVrf || *parsedVrf < 0 ||
+            !result.peersByVrf.try_emplace(*parsedVrf).second) {
+          XLOGF(
+              ERR,
+              "GR state file has an invalid or repeated VRF: {}",
+              lines[i]);
+          return GrLoadResult::NotLoaded();
+        }
+      }
+      continue;
+    }
+    if (elems.size() < 2 || elems.size() > 3) {
+      XLOG(ERR, "GR state file has invalid peer details");
       return GrLoadResult::NotLoaded();
     }
-
-    if (!folly::IPAddress::validate(peerElems[0])) {
-      // We can not trust this file
-      XLOGF(ERR, "GR state file has invalid IP address {}", peerElems[0]);
+    VrfId vrfId = fboss::kDefaultVrf;
+    if (elems.size() == 3) {
+      const auto parsedVrf = folly::tryTo<VrfId>(elems[2]);
+      if (!parsedVrf || *parsedVrf < 0) {
+        XLOGF(ERR, "GR state file has an invalid peer VRF: {}", lines[i]);
+        return GrLoadResult::NotLoaded();
+      }
+      vrfId = *parsedVrf;
+    }
+    if (declaredVrfs && !result.peersByVrf.contains(vrfId)) {
+      XLOGF(ERR, "GR state file has an undeclared peer VRF: {}", lines[i]);
       return GrLoadResult::NotLoaded();
     }
-
-    try {
-      establishedPeers->insert(BgpPeerId(
-          folly::IPAddress(peerElems[0]),
-          boost::lexical_cast<uint32_t>(peerElems[1])));
-      XLOGF(
-          INFO,
-          "Added peer with addr {} and bgpId {} to list of established peers.",
-          peerElems[0],
-          peerElems[1]);
-    } catch (const boost::bad_lexical_cast& e) {
-      XLOGF(
-          ERR,
-          "GR state file has invalid remoteBgpId for peer addr {} and bgpId {} Error {}",
-          peerElems[0],
-          peerElems[1],
-          e.what());
+    const auto remoteBgpId = folly::tryTo<uint32_t>(elems[1]);
+    if (!folly::IPAddress::validate(elems[0]) || !remoteBgpId) {
+      XLOGF(ERR, "GR state file has invalid peer details: {}", lines[i]);
+      return GrLoadResult::NotLoaded();
     }
+    result.peersByVrf[vrfId].emplace(folly::IPAddress(elems[0]), *remoteBgpId);
   }
-
+  /*
+   * A legacy file with only a timestamp and termination marker represents an
+   * empty default-VRF snapshot, rather than missing GR state.
+   */
+  if (result.peersByVrf.empty()) {
+    result.peersByVrf.try_emplace(fboss::kDefaultVrf);
+  }
   XLOG(INFO, "GR state read successfully");
-  return GrLoadResult{
-      .loaded = true,
-      .peers = std::move(establishedPeers),
-  };
+  return result;
 }
 
 void PeerManagerBase::applyRouteFilterPolicy(

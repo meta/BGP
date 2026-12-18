@@ -72,7 +72,7 @@ std::shared_ptr<const FibOutTopologyInfoMap> retainSubmittedTopologyInfo(
 
   bool everyTopologyEntryWasSubmitted = true;
   for (const auto& [address, _] : *topologyInfo) {
-    if (submittedNexthops.find(address) == submittedNexthops.end()) {
+    if (!submittedNexthops.contains(address)) {
       everyTopologyEntryWasSubmitted = false;
       break;
     }
@@ -83,7 +83,7 @@ std::shared_ptr<const FibOutTopologyInfoMap> retainSubmittedTopologyInfo(
 
   auto retained = std::make_shared<FibOutTopologyInfoMap>();
   for (const auto& [address, info] : *topologyInfo) {
-    if (submittedNexthops.find(address) != submittedNexthops.end()) {
+    if (submittedNexthops.contains(address)) {
       retained->emplace(address, info);
     }
   }

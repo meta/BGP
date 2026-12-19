@@ -258,7 +258,7 @@ class SendBgpMessagesFixtureWithBackpressure : public SendBgpMessagesFixture {
   }
 
   /* Drain the queue to low watermark. */
-  folly::coro::Task<bool> DrainQueueToLowWm() {
+  folly::coro::movable_task<bool> DrainQueueToLowWm() {
     while (adjRib_->adjRibOutQueue_->isBlocked()) {
       co_await facebook::bgp::test::boundedPop(
           *adjRib_->adjRibOutQueue_, "adjRib_->adjRibOutQueue_");
@@ -266,7 +266,7 @@ class SendBgpMessagesFixtureWithBackpressure : public SendBgpMessagesFixture {
     co_return true;
   }
 
-  folly::coro::Task<bool> WaitForPackingListToDrain() {
+  folly::coro::movable_task<bool> WaitForPackingListToDrain() {
     for (size_t attempts = 0; attempts < 10000; ++attempts) {
       if (adjRib_->attrToPrefixMap_.empty()) {
         co_return true;
@@ -596,7 +596,7 @@ CO_TEST_F(
 
   std::thread evbThread([this]() { evb_.loopForever(); });
 
-  auto clearAndUnblock = [&]() -> folly::coro::Task<void> {
+  auto clearAndUnblock = [&]() -> folly::coro::movable_task<void> {
     while (!adjRib_->adjRibOutQueue_->isBlocked()) {
       co_await folly::coro::co_reschedule_on_current_executor;
     }
@@ -845,7 +845,7 @@ CO_TEST_F(
   std::thread evbThread([this]() { evb_.loopForever(); });
   EXPECT_EQ(2, adjRib_->attrToPrefixMap_.size());
 
-  auto DrainPadding = [&]() -> folly::coro::Task<bool> {
+  auto DrainPadding = [&]() -> folly::coro::movable_task<bool> {
     bool allMessagesArePadding = true;
     while (!adjRib_->adjRibOutQueue_->empty()) {
       auto msg = co_await facebook::bgp::test::boundedPop(
@@ -1546,7 +1546,7 @@ CO_TEST_F(
    * block on waitToPush() because the queue is full (forcing it into waiting)
    */
   std::atomic<bool> sendBgpUpdatesStarted{false};
-  auto sendTask = [&]() -> folly::coro::Task<void> {
+  auto sendTask = [&]() -> folly::coro::movable_task<void> {
     sendBgpUpdatesStarted = true;
     co_await adjRib_->sendBgpUpdates(true /* tryPullNewChangeItems */);
     co_return;
@@ -1660,7 +1660,7 @@ CO_TEST_F(
    * in initial dump state (egressEoRsPending_ = true)
    */
   folly::coro::Baton taskStartedBaton;
-  auto sendTask = [&]() -> folly::coro::Task<void> {
+  auto sendTask = [&]() -> folly::coro::movable_task<void> {
     taskStartedBaton.post();
     co_await adjRib_->sendBgpUpdates(true /* tryPullNewChangeItems */);
   };

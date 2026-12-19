@@ -69,7 +69,7 @@ class MockLoopPeerManager : public PeerManagerBase {
             ribOutQ,
             nbrRouteChangeQ) {}
 
-  using retTypeCoroVoid = folly::coro::Task<void>;
+  using retTypeCoroVoid = folly::coro::movable_task<void>;
 
   retTypeCoroVoid processAdjRibEvent(
       AdjRib::ObservableMessageT&& evt) noexcept override {
@@ -104,7 +104,7 @@ class MockLoopPeerManager : public PeerManagerBase {
   }
 
   template <typename T>
-  void scheduleLoop(folly::coro::Task<T>&& task) {
+  void scheduleLoop(folly::coro::movable_task<T>&& task) {
     asyncScope_.add(co_withExecutor(&evb_, std::move(task)));
   }
 

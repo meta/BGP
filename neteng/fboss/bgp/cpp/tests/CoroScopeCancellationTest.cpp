@@ -56,7 +56,7 @@ using namespace std::chrono_literals;
  * - The exception bypasses terminateSemaphore->signal(1)
  * - The semaphore is never signaled
  */
-folly::coro::Task<void> negativeTestLoop(
+folly::coro::movable_task<void> negativeTestLoop(
     std::shared_ptr<folly::fibers::BatchSemaphore> terminateSemaphore) {
   XLOG(INFO, "negativeTestLoop: Starting");
 
@@ -89,7 +89,7 @@ folly::coro::Task<void> negativeTestLoop(
  * SCOPE_EXIT guarantees the semaphore is signaled regardless of how
  * the function exits (normal return, break, or exception).
  */
-folly::coro::Task<void> positiveTestLoop(
+folly::coro::movable_task<void> positiveTestLoop(
     std::shared_ptr<folly::fibers::BatchSemaphore> terminateSemaphore) {
   XLOG(INFO, "positiveTestLoop: Starting");
 
@@ -123,7 +123,7 @@ folly::coro::Task<void> positiveTestLoop(
 /**
  * Alternative positive test loop - demonstrates the fix with try-catch.
  */
-folly::coro::Task<void> positiveTestLoopWithTryCatch(
+folly::coro::movable_task<void> positiveTestLoopWithTryCatch(
     std::shared_ptr<folly::fibers::BatchSemaphore> terminateSemaphore) {
   XLOG(INFO, "positiveTestLoopWithTryCatch: Starting");
 

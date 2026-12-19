@@ -422,7 +422,7 @@ struct RibVrf::VrfProgrammingRequests {
    * Waits until a VRF is linked, then unlinks it. Fails with OperationCancelled
    * when the awaiting coroutine is cancelled.
    */
-  folly::coro::Task<RibVrf&> pop();
+  folly::coro::movable_task<RibVrf&> pop();
 
   folly::IntrusiveList<RibVrf, &RibVrf::programmingRequestHook_> requests;
 

@@ -66,7 +66,7 @@ class CanonicalRibSnapshotRequests {
     requests_.try_enqueue(folly::unit);
   }
 
-  folly::coro::Task<void> wait() {
+  folly::coro::movable_task<void> wait() {
     co_await requests_.dequeue();
   }
 
@@ -684,7 +684,7 @@ void RibDC::run() noexcept {
   RibBase::run();
 }
 
-folly::coro::Task<void> RibDC::consumeCanonicalRibSnapshotRequests(
+folly::coro::movable_task<void> RibDC::consumeCanonicalRibSnapshotRequests(
     std::shared_ptr<CanonicalRibSnapshotRequests> requests) noexcept {
   while (true) {
     auto request = co_await folly::coro::co_awaitTry(requests->wait());
@@ -958,7 +958,7 @@ void RibDC::handlePathSelectionPolicyClearMsg() noexcept {
 
 /* DC processRibPolicyMsgLoop: handles all policy types including CTE and CPS.
  */
-folly::coro::Task<void> RibDC::processRibPolicyMsgLoop() noexcept {
+folly::coro::movable_task<void> RibDC::processRibPolicyMsgLoop() noexcept {
   while (true) {
     co_await folly::coro::co_safe_point;
 

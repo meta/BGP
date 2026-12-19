@@ -41,7 +41,7 @@ class E2ESessionRouterIdReplacementTest
   }
 
   template <typename T>
-  T runCoroOnEventBase(folly::coro::Task<T>&& task) {
+  T runCoroOnEventBase(folly::coro::movable_task<T>&& task) {
     return folly::fibers::await([this, task = std::move(task)](
                                     folly::fibers::Promise<T> promise) mutable {
       folly::coro::co_withExecutor(&evb_, std::move(task))

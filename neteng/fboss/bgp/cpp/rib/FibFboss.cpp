@@ -392,7 +392,7 @@ bool FibFboss::canProgramVrf(VrfId vrfId, bool isSync) const {
       (fullSynced_ && (isSync || isFullSyncedForVrf(vrfId)));
 }
 
-folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
+folly::coro::movable_task<void> FibFboss::program(bool isSync, VrfId vrfId) {
   std::unique_lock<folly::coro::Mutex> lock{
       co_await agentMutex_.co_scoped_lock()};
 
@@ -531,7 +531,7 @@ folly::coro::Task<void> FibFboss::program(bool isSync, VrfId vrfId) {
   co_return;
 }
 
-folly::coro::Task<void> FibFboss::keepAliveRoutine() {
+folly::coro::movable_task<void> FibFboss::keepAliveRoutine() {
   XLOG(INFO, "Starting fib keepalive coroutine");
   while (true) {
     // when cancelAndJoinAsync is called, guaranteed to exit
@@ -545,7 +545,7 @@ folly::coro::Task<void> FibFboss::keepAliveRoutine() {
   co_return;
 }
 
-folly::coro::Task<void> FibFboss::keepAlive() {
+folly::coro::movable_task<void> FibFboss::keepAlive() {
   std::unique_lock<folly::coro::Mutex> lock{
       co_await agentMutex_.co_scoped_lock()};
 

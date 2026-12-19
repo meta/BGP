@@ -89,7 +89,7 @@ class QueueFairnessMockRib final : public MockRib {
     }
   }
 
-  folly::coro::Task<void> processBusyQueue() noexcept {
+  folly::coro::movable_task<void> processBusyQueue() noexcept {
     switch (busyQueue_) {
       case BusyQueue::RIB_IN:
         co_await processRibInMsgLoop();

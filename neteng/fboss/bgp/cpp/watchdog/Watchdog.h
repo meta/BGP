@@ -90,9 +90,10 @@ class Watchdog : public BgpModuleBase {
   int64_t getUptimeSeconds() const;
 
  private:
-  folly::coro::Task<void> monitorSystemMetricsLoop();
-  folly::coro::Task<void> snapshotHeartbeatsLoop();
-  folly::coro::Task<void> dumpHeapProfileLoop(const int32_t intervalInSecond);
+  folly::coro::movable_task<void> monitorSystemMetricsLoop();
+  folly::coro::movable_task<void> snapshotHeartbeatsLoop();
+  folly::coro::movable_task<void> dumpHeapProfileLoop(
+      const int32_t intervalInSecond);
   void updateSystemMetrics();
 
   // shared_ptr to the BGP++ config

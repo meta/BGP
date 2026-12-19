@@ -114,7 +114,7 @@ class TestFib : public Fib {
     XLOG(INFO, "[TestFib] Simulated reconnect, sent FibSyncReq");
   }
 
-  folly::coro::Task<void> program(
+  folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 

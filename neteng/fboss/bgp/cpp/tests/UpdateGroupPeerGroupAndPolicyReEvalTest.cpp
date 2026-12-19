@@ -2195,7 +2195,8 @@ TEST_F(
     ctx.peerMgr->getDefaultVrf().getPendingRibDumpAdjRibs().insert(adjRib);
     group->asyncScope_.add(
         folly::coro::co_withExecutor(
-            &evb, folly::coro::co_invoke([&]() -> folly::coro::Task<void> {
+            &evb,
+            folly::coro::co_invoke([&]() -> folly::coro::movable_task<void> {
               auto token = co_await folly::coro::co_current_cancellation_token;
               folly::CancellationCallback cb(
                   token, [&baton]() noexcept { baton.post(); });

@@ -71,10 +71,10 @@ class MockAdjRib : public AdjRib {
         });
   }
 
-  MOCK_METHOD(folly::coro::Task<void>, stop, (), (noexcept, override));
+  MOCK_METHOD(folly::coro::movable_task<void>, stop, (), (noexcept, override));
   MOCK_METHOD(bool, isPeerGracefulRestarting, (), (const, noexcept, override));
   MOCK_METHOD(
-      folly::coro::Task<void>,
+      folly::coro::movable_task<void>,
       cleanupGrState,
       (bool isDaemonShutdown),
       (noexcept, override));

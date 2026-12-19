@@ -71,7 +71,7 @@ void RibBB::createFib() {
 
 /* BB processRibPolicyMsgLoop: handles CRF only. CTE/CPS messages should never
    arrive — log error and increment ODS counter if they do. */
-folly::coro::Task<void> RibBB::processRibPolicyMsgLoop() noexcept {
+folly::coro::movable_task<void> RibBB::processRibPolicyMsgLoop() noexcept {
   while (true) {
     co_await folly::coro::co_safe_point;
 

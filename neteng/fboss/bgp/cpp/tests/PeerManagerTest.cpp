@@ -902,7 +902,7 @@ TEST_F(StreamSubscriberFixture, ThriftNoPeeringStreamSubscribeTest) {
 
   auto terminateBaton = peerMgr->sessionTerminateBatons_[kStreamPeerId1];
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*myName).state);
 }
 
@@ -1022,7 +1022,7 @@ TEST_F(PeerManagerTestFixture, ThriftStreamSubscribePreInitializationTest) {
    * Wait for post to terminateBaton in this case
    */
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*myName).state);
 
   peerMgr->markDaemonShutdown();
@@ -1124,7 +1124,7 @@ TEST_F(StreamSubscriberFixture, ThriftStreamSubscribePostInitializationTest) {
    * until reset(), so no re-signaling is needed.
    */
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*myName).state);
 
   // After session terminates, cancellation was requested on the scope
@@ -1172,7 +1172,7 @@ TEST_F(StreamSubscriberFixture, ThriftStreamSubscribePostInitializationTest) {
    * Wait for post to terminateBaton in this case
    */
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*myName).state);
 }
 
@@ -3344,7 +3344,7 @@ TEST_F(PeerManagerTestFixture, HandleNeighborReachabilityMsgTest) {
   // adjRib should be called once on peerMgr->stop() and nowhere else.
   EXPECT_CALL(*adjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   // Notice that session manager can only be run after addPeersToSessionMgr
   auto sessionMgrThread = sessionMgr->runInThread();
@@ -3436,10 +3436,10 @@ TEST_F(PeerManagerTestFixture, NeighborReachabilityMsgNoGrTest) {
     // Each adjRib should be called once on peerMgr->stop() and nowhere else.
     EXPECT_CALL(*dsfAdjRib, stop())
         .Times(1)
-        .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+        .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
     EXPECT_CALL(*adjRib, stop())
         .Times(1)
-        .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+        .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
     // Notice that session manager can only be run after addPeersToSessionMgr
     auto sessionMgrThread = sessionMgr->runInThread();
@@ -3550,14 +3550,14 @@ TEST_F(PeerManagerTestFixture, NeighborReachabilityMsgWithGrTest) {
      */
     EXPECT_CALL(*dsfAdjRib, cleanupGrState(/*isDaemonShutdown=*/false))
         .Times(1)
-        .WillOnce([](bool) -> folly::coro::Task<void> { co_return; });
+        .WillOnce([](bool) -> folly::coro::movable_task<void> { co_return; });
     EXPECT_CALL(*dsfAdjRib, stop())
         .Times(1)
-        .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+        .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
     // adjRib->stop() is called once when peerMgr is stopped.
     EXPECT_CALL(*adjRib, stop())
         .Times(1)
-        .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+        .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
     // Notice that session manager can only be run after addPeersToSessionMgr
     auto sessionMgrThread = sessionMgr->runInThread();
@@ -6257,7 +6257,7 @@ TEST_F(StreamSubscriberFixture, NumStreamSubscribersTest) {
   auto terminateBaton = peerMgr->sessionTerminateBatons_[kStreamPeerId1];
   // Wait for session to terminate.
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(
       TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*subscriber1).state);
   EXPECT_EQ(1, peerMgr->numStreamSubscribers());
@@ -6275,7 +6275,7 @@ TEST_F(StreamSubscriberFixture, NumStreamSubscribersTest) {
   terminateBaton = peerMgr->sessionTerminateBatons_[kStreamPeerId2];
   // Wait for session to terminate.
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(
       TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*subscriber2).state);
   EXPECT_EQ(0, peerMgr->numStreamSubscribers());
@@ -6327,7 +6327,7 @@ TEST_F(StreamSubscriberFixture, ExceedsStreamSubscriberLimitTest) {
   auto terminateBaton = peerMgr->sessionTerminateBatons_[kStreamPeerId1];
   // Wait for session to terminate.
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(
       TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*subscriber1).state);
   EXPECT_EQ(0, peerMgr->numStreamSubscribers());
@@ -6350,7 +6350,7 @@ TEST_F(StreamSubscriberFixture, ExceedsStreamSubscriberLimitTest) {
   terminateBaton = peerMgr->sessionTerminateBatons_[kStreamPeerId2];
   // Wait for session to terminate.
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
   EXPECT_EQ(
       TBgpPeerState::IDLE, peerMgr->streamSubscribers_.at(*subscriber2).state);
   EXPECT_EQ(0, peerMgr->numStreamSubscribers());
@@ -6513,7 +6513,7 @@ TEST_F(StreamSubscriberFixture, ReconnectAfterDisconnectAtLimitTest) {
       peerMgr->sessionTerminateBatons_.at(firstSubscriber.peerId);
   ASSERT_NE(nullptr, terminateBaton);
   folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *terminateBaton; }());
+      [&]() -> folly::coro::movable_task<void> { co_await *terminateBaton; }());
 
   /*
    * The entry survives the disconnect in IDLE state, so the slot is free even

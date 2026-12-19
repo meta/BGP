@@ -182,7 +182,7 @@ class MockFib : public Fib {
       const BgpRouteType routeType,
       bool enableFibOutTracking = false) override;
 
-  folly::coro::Task<void> program(
+  folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 
@@ -352,7 +352,7 @@ class MockRib : public RibDC {
    * Policy updates are done asynchronously, so we need coro tasks to wait
    * for updates to complete.
    */
-  folly::coro::Task<bool> co_waitForPredicate(
+  folly::coro::movable_task<bool> co_waitForPredicate(
       const std::function<bool(void)>& pred);
   // Blocking wrapper for co_waitForPredicate.
   bool waitForPredicate(const std::function<bool(void)>& pred);
@@ -438,7 +438,7 @@ class RibFixture : public testing::Test {
   /**
    * @brief Delayed start of FIB programming timer.
    */
-  folly::coro::Task<void> delayedFibProgramSchedule();
+  folly::coro::movable_task<void> delayedFibProgramSchedule();
 
   neteng::fboss::bgp::thrift::TResult sendRouteAttributePolicySet(
       rib_policy::TRouteAttributePolicy policy);

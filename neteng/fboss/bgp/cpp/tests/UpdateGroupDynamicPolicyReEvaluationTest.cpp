@@ -1629,31 +1629,34 @@ CO_TEST_F(
    * Popping unblocks waitToPush(), which lets deferredPushToPeer push
    * its message and run its RAII guard (markPeerUnblocked).
    */
-  co_await co_withExecutor(evb_.get(), [&]() -> folly::coro::Task<void> {
-    co_await boundedQueue->pop(); // initial msg 1
-    co_await boundedQueue->pop(); // initial msg 2
-    // Verify deferredPushToPeer pushed its update
-    auto deferredMsg = co_await boundedQueue->pop();
-    EXPECT_TRUE(deferredMsg.has_value());
-    EXPECT_TRUE(
-        std::holds_alternative<nettools::bgplib::BgpEndOfRib>(*deferredMsg));
-    // Yield to let deferredPushToPeer's RAII guard (markPeerUnblocked) run
-    co_await folly::coro::co_reschedule_on_current_executor;
-    /*
-     * The moved peer was registered as JOINED_BLOCKED but the deferred push
-     * coroutine's RAII guard called markPeerUnblocked, transitioning to
-     * JOINED_RUNNING.
-     */
-    EXPECT_EQ(adjRib_->getPeerState(), PeerUpdateState::DETACHED_RUNNING);
-    /*
-     * The new peer's blocked bit must still be set — isPeerInGroup prevented
-     * the moved peer's markPeerUnblocked from clearing it.
-     */
-    EXPECT_TRUE(
-        BitmapUtils::isBitSet(sourceGroup_->getBlockedBitmap(), originalBit));
-    // The new peer should still be JOINED_BLOCKED
-    EXPECT_EQ(adjRib2->getPeerState(), PeerUpdateState::JOINED_BLOCKED);
-  }());
+  co_await co_withExecutor(
+      evb_.get(), [&]() -> folly::coro::movable_task<void> {
+        co_await boundedQueue->pop(); // initial msg 1
+        co_await boundedQueue->pop(); // initial msg 2
+        // Verify deferredPushToPeer pushed its update
+        auto deferredMsg = co_await boundedQueue->pop();
+        EXPECT_TRUE(deferredMsg.has_value());
+        EXPECT_TRUE(
+            std::holds_alternative<nettools::bgplib::BgpEndOfRib>(
+                *deferredMsg));
+        // Yield to let deferredPushToPeer's RAII guard (markPeerUnblocked) run
+        co_await folly::coro::co_reschedule_on_current_executor;
+        /*
+         * The moved peer was registered as JOINED_BLOCKED but the deferred push
+         * coroutine's RAII guard called markPeerUnblocked, transitioning to
+         * JOINED_RUNNING.
+         */
+        EXPECT_EQ(adjRib_->getPeerState(), PeerUpdateState::DETACHED_RUNNING);
+        /*
+         * The new peer's blocked bit must still be set — isPeerInGroup
+         * prevented the moved peer's markPeerUnblocked from clearing it.
+         */
+        EXPECT_TRUE(
+            BitmapUtils::isBitSet(
+                sourceGroup_->getBlockedBitmap(), originalBit));
+        // The new peer should still be JOINED_BLOCKED
+        EXPECT_EQ(adjRib2->getPeerState(), PeerUpdateState::JOINED_BLOCKED);
+      }());
 
   // Clean up
   evb_->runInEventBaseThreadAndWait(

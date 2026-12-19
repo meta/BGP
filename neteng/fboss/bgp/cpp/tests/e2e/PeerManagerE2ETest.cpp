@@ -82,7 +82,7 @@ TEST_F(PeerManagerE2ETest, PeerFlappingUnderIngressBackPressureTest) {
   folly::CancellationSource cancellationSource;
 
   // Producer coroutine: flaps the peer 10 times
-  auto peerFlapper = [this]() -> folly::coro::Task<void> {
+  auto peerFlapper = [this]() -> folly::coro::movable_task<void> {
     XLOG(INFO, "=== Flapping start ===");
     for (int i = 0; i < 10; ++i) {
       XLOGF(
@@ -136,7 +136,7 @@ TEST_F(PeerManagerE2ETest, PeerFlappingUnderIngressBackPressureTest) {
    * Consumer coroutine: pops items from ribInQ_
    * Uses co_awaitTry with timeout to gracefully handle cancellation or timeout
    */
-  auto queueDrainer = [this]() -> folly::coro::Task<void> {
+  auto queueDrainer = [this]() -> folly::coro::movable_task<void> {
     XLOG(INFO, "=== Queue drainer start ===");
     while (true) {
       auto result = co_await folly::coro::co_awaitTry(

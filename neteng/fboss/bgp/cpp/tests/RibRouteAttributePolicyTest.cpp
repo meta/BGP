@@ -2537,7 +2537,7 @@ TEST_P(RibFixtureAddPathTestSuite, StopJoinsCoroutinesBeforeResettingTimer) {
   folly::Baton<> probeRunning;
 
   auto probe = [](MockRib* rib,
-                  folly::Baton<>* running) -> folly::coro::Task<void> {
+                  folly::Baton<>* running) -> folly::coro::movable_task<void> {
     running->post();
     co_await folly::coro::sleepReturnEarlyOnCancel(std::chrono::hours(1));
 

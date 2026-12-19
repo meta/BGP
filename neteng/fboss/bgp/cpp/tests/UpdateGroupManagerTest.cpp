@@ -498,7 +498,7 @@ TEST_F(
    * leaves, and the group is destroyed all within one event-loop turn, so the
    * queued dump task has not had its turn when the group is erased.
    */
-  auto emptyAndDestroy = [&]() -> folly::coro::Task<void> {
+  auto emptyAndDestroy = [&]() -> folly::coro::movable_task<void> {
     group->scheduleInitialDump();
     EXPECT_TRUE(group->isRibDumpScheduled());
     group->unregisterPeer(adjRib);

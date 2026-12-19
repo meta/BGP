@@ -9032,7 +9032,8 @@ TEST_F(AdjRibInboundFixture, StopBlocksUntilPendingPushCompletes) {
      */
     auto stopFuture =
         co_withExecutor(
-            &evb_, folly::coro::co_invoke([this]() -> folly::coro::Task<void> {
+            &evb_,
+            folly::coro::co_invoke([this]() -> folly::coro::movable_task<void> {
               co_await adjRib_->stop();
             }))
             .start();

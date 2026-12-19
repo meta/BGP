@@ -54,7 +54,8 @@ namespace facebook::bgp {
 namespace {
 constexpr std::chrono::milliseconds kPopTimeout{50};
 
-folly::coro::Task<VrfId> popVrfId(RibVrf::VrfProgrammingRequests* requests) {
+folly::coro::movable_task<VrfId> popVrfId(
+    RibVrf::VrfProgrammingRequests* requests) {
   co_return (co_await requests->pop()).vrfId();
 }
 } // namespace
@@ -167,7 +168,7 @@ CO_TEST_F(VrfProgrammingRequestsTest, PushWakesWaitingPop) {
 
   auto [popped, _] = co_await folly::coro::collectAll(
       popVrfId(&requests),
-      [](auto* requests, RibVrf* vrf) -> folly::coro::Task<void> {
+      [](auto* requests, RibVrf* vrf) -> folly::coro::movable_task<void> {
         requests->push(*vrf);
         co_return;
       }(&requests, &vrf1));
@@ -219,7 +220,7 @@ CO_TEST_F(VrfProgrammingRequestsTest, WaitsAgainWhenWokenVrfIsDeleted) {
       popVrfId(&requests),
       [](auto* requests,
          std::unique_ptr<RibVrf>* vrf1,
-         RibVrf* vrf2) -> folly::coro::Task<void> {
+         RibVrf* vrf2) -> folly::coro::movable_task<void> {
         requests->push(**vrf1);
         vrf1->reset();
         // Let pop() resume, find the list empty and wait again.
@@ -238,7 +239,8 @@ CO_TEST_F(VrfProgrammingRequestsTest, CancellationEndsWaitingPop) {
   auto [popped, _] = co_await folly::coro::collectAllTry(
       folly::coro::co_withCancellation(
           cancelSource.getToken(), popVrfId(&requests)),
-      [](folly::CancellationSource* cancelSource) -> folly::coro::Task<void> {
+      [](folly::CancellationSource* cancelSource)
+          -> folly::coro::movable_task<void> {
         cancelSource->requestCancellation();
         co_return;
       }(&cancelSource));

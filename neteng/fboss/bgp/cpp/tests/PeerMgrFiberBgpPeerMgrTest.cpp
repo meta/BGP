@@ -355,7 +355,7 @@ TEST_F(PeerManagerTestFixture, WaitForSessionTerminateBatonTest) {
   });
 
   // Schedule waitForSessionTerminateBaton coroutine
-  auto waitTask = [&]() -> folly::coro::Task<void> {
+  auto waitTask = [&]() -> folly::coro::movable_task<void> {
     // Signal baton to let fiber know we're about to wait
     baton.signal(1);
     // Wait for baton (latch semantics: passes through if already posted)
@@ -390,7 +390,7 @@ TEST(FiberManager, BatchSemaphoreWaitAndSignal) {
     fiber_unblocked = true;
   });
   // Coroutine task that signals the semaphore
-  auto coroTask = [&sem, &baton]() -> folly::coro::Task<void> {
+  auto coroTask = [&sem, &baton]() -> folly::coro::movable_task<void> {
     XLOG(INFO, "Wait for fiber task to run first");
     co_await baton.co_wait(1);
     XLOG(INFO, "Signal fiber task for semaphore token");
@@ -519,7 +519,7 @@ CO_TEST_F(PeerManagerTestFixture, CleanupPeerState_BatonWaitCompletes) {
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   // Simulate AdjRib loops already exited — baton already posted
   terminateBaton->post();
@@ -577,7 +577,7 @@ TEST_F(PeerManagerTestFixture, CleanupPeerState_GenerationCheck) {
    * the new session's per-peer state.
    */
   auto racerTask =
-      [&, readyBaton, oldBaton, newBaton]() -> folly::coro::Task<void> {
+      [&, readyBaton, oldBaton, newBaton]() -> folly::coro::movable_task<void> {
     co_await *readyBaton;
     peerMgr->adjRibs_[kPeerId3] = newAdjRib;
     peerMgr->sessionTerminateBatons_[kPeerId3] = newBaton;
@@ -591,7 +591,7 @@ TEST_F(PeerManagerTestFixture, CleanupPeerState_GenerationCheck) {
     oldBaton->post();
   };
 
-  auto cleanupTask = [&, readyBaton]() -> folly::coro::Task<void> {
+  auto cleanupTask = [&, readyBaton]() -> folly::coro::movable_task<void> {
     readyBaton->post();
     co_await peerMgr->cleanupPeerState(kPeerId3, kPeerAddr3);
     cleanupDone = true;
@@ -655,7 +655,9 @@ TEST_F(PeerManagerTestFixture, CleanupPeerState_GenerationCheckDuringStop) {
       .WillRepeatedly(::testing::Return(true));
   EXPECT_CALL(*oldAdjRib, stop()).WillOnce([stopBaton]() {
     return folly::coro::co_invoke(
-        [stopBaton]() -> folly::coro::Task<void> { co_await *stopBaton; });
+        [stopBaton]() -> folly::coro::movable_task<void> {
+          co_await *stopBaton;
+        });
   });
 
   // New AdjRib — replaces the entry mid-stop().
@@ -669,13 +671,14 @@ TEST_F(PeerManagerTestFixture, CleanupPeerState_GenerationCheckDuringStop) {
    * Racer: wait until cleanup is suspended in stop(), then swap the map
    * entry and unblock stop().
    */
-  auto racerTask = [&, readyBaton, stopBaton]() -> folly::coro::Task<void> {
+  auto racerTask =
+      [&, readyBaton, stopBaton]() -> folly::coro::movable_task<void> {
     co_await *readyBaton;
     peerMgr->adjRibs_[kPeerId3] = newAdjRib;
     stopBaton->post();
   };
 
-  auto cleanupTask = [&, readyBaton]() -> folly::coro::Task<void> {
+  auto cleanupTask = [&, readyBaton]() -> folly::coro::movable_task<void> {
     readyBaton->post();
     co_await peerMgr->cleanupPeerState(kPeerId3, kPeerAddr3);
     cleanupDone = true;
@@ -758,7 +761,7 @@ CO_TEST_F(PeerManagerTestFixture, CleanupPeerState_NormalErase) {
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   terminateBaton->post();
 
@@ -846,7 +849,7 @@ CO_TEST_F(PeerManagerTestFixture, CleanupPeerState_ResetsChangeListConsumer) {
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
   terminateBaton->post();
 
   co_await peerMgr->cleanupPeerState(kPeerId3, kPeerAddr3);
@@ -888,7 +891,7 @@ CO_TEST_F(
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   FiberBgpPeer::ObservableStateT evt{
       .peerId = kPeerId3,
@@ -992,7 +995,7 @@ CO_TEST_F(PeerManagerTestFixture, SessionTerminated_VipErasesDynamicEorState) {
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   FiberBgpPeer::ObservableStateT evt{
       .peerId = kDynamicPeerId4,
@@ -1252,7 +1255,7 @@ CO_TEST_F(
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   auto& sessionEvb = sessionMgr->getEventBase();
   auto sessionThread = std::thread([&sessionEvb] { sessionEvb.loopForever(); });
@@ -1325,7 +1328,7 @@ CO_TEST_F(PeerManagerTestFixture, DelPeers_AfterFlap_FallbackCleansUp) {
 
   EXPECT_CALL(*mockAdjRib, stop())
       .Times(1)
-      .WillOnce([]() -> folly::coro::Task<void> { co_return; });
+      .WillOnce([]() -> folly::coro::movable_task<void> { co_return; });
 
   auto& sessionEvb = sessionMgr->getEventBase();
   auto sessionThread = std::thread([&sessionEvb] { sessionEvb.loopForever(); });

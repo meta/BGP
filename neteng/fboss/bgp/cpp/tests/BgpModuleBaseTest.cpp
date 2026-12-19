@@ -43,9 +43,9 @@ class DerivedBgpModule : public BgpModuleBase {
   }
   void stop() noexcept override {}
 
-  folly::coro::Task<void> checkHeartbeat() noexcept;
+  folly::coro::movable_task<void> checkHeartbeat() noexcept;
 
-  folly::coro::Task<void> checkCurrentThreadName() noexcept;
+  folly::coro::movable_task<void> checkCurrentThreadName() noexcept;
 
   void scheduleHeartbeatLoop() noexcept override {
     heartBeatScheduled_ = true;
@@ -59,7 +59,7 @@ class DerivedBgpModule : public BgpModuleBase {
   std::atomic<bool> heartBeatScheduled_{false};
 };
 
-folly::coro::Task<void> DerivedBgpModule::checkHeartbeat() noexcept {
+folly::coro::movable_task<void> DerivedBgpModule::checkHeartbeat() noexcept {
   auto heartbeatKey = fmt::format("bgpd.heartbeat.{}", moduleName_);
 
   for (int i = 0; i < 5; i++) {
@@ -116,7 +116,8 @@ TEST(BgpModuleBaseTest, ScheduleHeartbeatLoopTest) {
   EXPECT_TRUE(module.heartBeatScheduled_);
 }
 
-folly::coro::Task<void> DerivedBgpModule::checkCurrentThreadName() noexcept {
+folly::coro::movable_task<void>
+DerivedBgpModule::checkCurrentThreadName() noexcept {
   EXPECT_EQ(*folly::getCurrentThreadName(), "bgpcpp-test");
   EXPECT_EQ(strcmp(google::GetLogThreadName(), "bgpcpp-test"), 0);
   co_return;

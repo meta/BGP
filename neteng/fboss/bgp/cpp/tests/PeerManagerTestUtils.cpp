@@ -46,7 +46,7 @@ using folly::IPAddress;
 
 namespace facebook::bgp {
 
-folly::coro::Task<void> waitForConsumerTimerExpiry() noexcept {
+folly::coro::movable_task<void> waitForConsumerTimerExpiry() noexcept {
   co_await folly::coro::sleep(std::chrono::milliseconds(kDefaultMraiInterval));
   co_return;
 }
@@ -1214,7 +1214,8 @@ PeerManagerTestFixture::getMockPeerInfo(
   return peerInfo;
 }
 
-folly::coro::Task<void> PeerManagerTestFixture::waitForAdjRibsToProcessUpdates(
+folly::coro::movable_task<void>
+PeerManagerTestFixture::waitForAdjRibsToProcessUpdates(
     folly::EventBase& evb,
     std::vector<std::shared_ptr<AdjRib::AdjRibOutQueueT>> queues) {
   evb.loopOnce();

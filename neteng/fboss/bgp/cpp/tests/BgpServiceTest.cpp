@@ -1978,7 +1978,7 @@ CO_TEST_F(
    * Interleave file-mode refreshes and Thrift CRF updates so they contend for
    * crfPolicyMutex_. Both RPCs return std::unique_ptr<TResult>.
    */
-  std::vector<folly::coro::Task<std::unique_ptr<TResult>>> tasks;
+  std::vector<folly::coro::movable_task<std::unique_ptr<TResult>>> tasks;
   tasks.reserve(kIters * 2);
   for (int i = 0; i < kIters; ++i) {
     // @lint-ignore CLANGTIDY facebook-thrift-handler-direct-call
@@ -2070,7 +2070,7 @@ CO_TEST_F(
     }
   });
 
-  std::vector<folly::coro::Task<std::unique_ptr<TResult>>> tasks;
+  std::vector<folly::coro::movable_task<std::unique_ptr<TResult>>> tasks;
   tasks.reserve(kIters);
   for (int i = 0; i < kIters; ++i) {
     // @lint-ignore CLANGTIDY facebook-thrift-handler-direct-call
@@ -2491,7 +2491,7 @@ CO_TEST_F(
    * Interleave file-mode refreshes and Thrift CPS updates so they contend for
    * cpsPolicyMutex_. Both RPCs return std::unique_ptr<TResult>.
    */
-  std::vector<folly::coro::Task<std::unique_ptr<TResult>>> tasks;
+  std::vector<folly::coro::movable_task<std::unique_ptr<TResult>>> tasks;
   tasks.reserve(kIters * 2);
   for (int i = 0; i < kIters; ++i) {
     // @lint-ignore CLANGTIDY facebook-thrift-handler-direct-call

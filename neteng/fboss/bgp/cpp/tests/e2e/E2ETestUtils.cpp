@@ -77,7 +77,7 @@ bool TestFib::isFullSynced() const {
   return fullSynced_;
 }
 
-folly::coro::Task<void> TestFib::program(bool isSync, VrfId vrfId) {
+folly::coro::movable_task<void> TestFib::program(bool isSync, VrfId vrfId) {
   if (programDelay_.count() > 0) {
     co_await folly::coro::sleep(programDelay_);
   }

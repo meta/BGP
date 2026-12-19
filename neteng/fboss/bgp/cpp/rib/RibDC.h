@@ -240,7 +240,7 @@ class RibDC : public RibBase {
       RibEntry& entry,
       const PerRouteCteResult& cteResult) override;
 
-  folly::coro::Task<void> processRibPolicyMsgLoop() noexcept override;
+  folly::coro::movable_task<void> processRibPolicyMsgLoop() noexcept override;
   /* CPS message handlers — DC-only. No virtuals on RibBase; RibDC's
    * processRibPolicyMsgLoop dispatches PathSelectionPolicy{Set,Clear}Msg
    * to these directly. */
@@ -407,7 +407,7 @@ class RibDC : public RibBase {
 
   /* FSDB reconnect notification and canonical update-queue wiring. */
   void configureCanonicalRibExport(FsdbSyncer& fsdbSyncer);
-  folly::coro::Task<void> consumeCanonicalRibSnapshotRequests(
+  folly::coro::movable_task<void> consumeCanonicalRibSnapshotRequests(
       std::shared_ptr<CanonicalRibSnapshotRequests> requests) noexcept;
 
   /*

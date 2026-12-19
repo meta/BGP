@@ -466,7 +466,7 @@ void RibVrf::VrfProgrammingRequests::push(RibVrf& vrf) noexcept {
   }
 }
 
-folly::coro::Task<RibVrf&> RibVrf::VrfProgrammingRequests::pop() {
+folly::coro::movable_task<RibVrf&> RibVrf::VrfProgrammingRequests::pop() {
   /*
    * Recheck after every wakeup: a VRF destroyed while pending unlinks itself
    * and can leave the list empty again.

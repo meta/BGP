@@ -288,7 +288,7 @@ std::optional<FibOutRoute> MockFib::updateUnicastRoute(
                               : std::nullopt;
 }
 
-folly::coro::Task<void> MockFib::program(bool isSync, VrfId vrfId) {
+folly::coro::movable_task<void> MockFib::program(bool isSync, VrfId vrfId) {
   program_(isSync);
   fullSynced_ |= isSync;
   FibProgrammedMessage message(vrfId, waitForAck_, isSync);
@@ -492,7 +492,7 @@ void MockRib::clearRouteFilterPolicy() {
   EXPECT_GE(counters.at(updateCounter), 0);
 }
 
-folly::coro::Task<bool> MockRib::co_waitForPredicate(
+folly::coro::movable_task<bool> MockRib::co_waitForPredicate(
     const std::function<bool(void)>& pred) {
   constexpr int maxTries = 3;
   for (int tries = 0; tries < maxTries; tries++) {
@@ -885,7 +885,7 @@ void RibFixture::setUpService() {
 /**
  * @brief Delayed start of FIB programming timer.
  */
-folly::coro::Task<void> RibFixture::delayedFibProgramSchedule() {
+folly::coro::movable_task<void> RibFixture::delayedFibProgramSchedule() {
   co_await folly::futures::sleep(std::chrono::seconds(5));
   rib_->defaultVrf_.schedulePrepareFibProgrammingTimer();
 }

@@ -67,7 +67,7 @@ class FibEbb : public Fib {
       const BgpRouteType routeType = BgpRouteType::UNKNOWN,
       bool enableFibOutTracking = false) override;
 
-  folly::coro::Task<void> program(
+  folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 
@@ -128,8 +128,8 @@ class FibEbb : public Fib {
   bool initialFibSynced_{false};
 
   // coroutine for periodic keep-alive
-  folly::coro::Task<void> keepAliveRoutine();
-  folly::coro::Task<void> keepAlive();
+  folly::coro::movable_task<void> keepAliveRoutine();
+  folly::coro::movable_task<void> keepAlive();
 
   // agent start timestamp in seconds returned by client_.aliveSince()
   int64_t agentAliveSince_{0};

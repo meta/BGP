@@ -282,7 +282,7 @@ void RibBase::deleteVrf(VrfId vrfId) {
   XLOGF(INFO, "Removed the RIB context for VRF {}", vrfId);
 }
 
-folly::coro::Task<void> RibBase::co_deleteVrf(VrfId vrfId) {
+folly::coro::movable_task<void> RibBase::co_deleteVrf(VrfId vrfId) {
   CHECK(evb_.isInEventBaseThread());
   if (vrfId == fboss::kDefaultVrf || vrfId == fboss::kQuarantineVrfId) {
     throw BgpError(fmt::format("Cannot delete reserved VRF {}", vrfId));
@@ -479,7 +479,8 @@ void RibBase::cleanupCommon() noexcept {
  *  - Termination: RibBase::stop() cancels asyncScope_, which cancels the
  *    wait in fibProgrammingRequests_.pop() to close the coro task;
  */
-folly::coro::Task<void> RibBase::processFibProgrammingMsgLoop() noexcept {
+folly::coro::movable_task<void>
+RibBase::processFibProgrammingMsgLoop() noexcept {
   while (true) {
     // when cancelAndJoinAsync is called, guaranteed to exit
     co_await folly::coro::co_safe_point;
@@ -530,7 +531,7 @@ folly::coro::Task<void> RibBase::processFibProgrammingMsgLoop() noexcept {
   }
 }
 
-folly::coro::Task<void> RibBase::processFibMsgLoop() noexcept {
+folly::coro::movable_task<void> RibBase::processFibMsgLoop() noexcept {
   while (true) {
     // when cancelAndJoinAsync is called, guaranteed to exit
     co_await folly::coro::co_safe_point;
@@ -627,7 +628,7 @@ void RibBase::handleRouteFilterPolicyClearMsg() noexcept {
   replaceRouteFilterPolicy(nullptr);
 }
 
-folly::coro::Task<void> RibBase::processRibInMsgLoop() noexcept {
+folly::coro::movable_task<void> RibBase::processRibInMsgLoop() noexcept {
   XLOG(INFO, "Starting ribInMsg processing coro task...");
 
   // ribInQ_ now has a consumer
@@ -701,7 +702,7 @@ folly::coro::Task<void> RibBase::processRibInMsgLoop() noexcept {
   }
 }
 
-folly::coro::Task<void> RibBase::processLocalRoutesRoutine() noexcept {
+folly::coro::movable_task<void> RibBase::processLocalRoutesRoutine() noexcept {
   // advertise local routes that does not need minimum upporting routes
   XLOG(INFO, "Starting local route advertising coro task...");
 
@@ -1458,7 +1459,7 @@ void RibBase::reselectVrfsConvergedBeforeDefaultVrf() noexcept {
   }
 }
 
-folly::coro::Task<void> RibBase::monitorRouteChurn() noexcept {
+folly::coro::movable_task<void> RibBase::monitorRouteChurn() noexcept {
   while (true) {
     // when cancelAndJoinAsync is called, guaranteed to exit
     co_await folly::coro::co_safe_point;
@@ -1494,7 +1495,7 @@ folly::coro::Task<void> RibBase::monitorRouteChurn() noexcept {
   }
 }
 
-folly::coro::Task<void> RibBase::co_exportProfilerStatsLoop() noexcept {
+folly::coro::movable_task<void> RibBase::co_exportProfilerStatsLoop() noexcept {
   XLOG(INFO, "Starting profiler stats export coro task");
   while (true) {
     co_await folly::coro::co_safe_point;
@@ -3033,9 +3034,8 @@ void RibBase::injectLocalRoutes(
     auto coro = co_withExecutor(
         &evb_,
         folly::coro::co_invoke(
-            [this,
-             prefix = std::move(prefix),
-             network = std::move(network)]() -> folly::coro::Task<void> {
+            [this, prefix = std::move(prefix), network = std::move(network)]()
+                -> folly::coro::movable_task<void> {
               auto localRouteOpt = createLocalRoute(prefix, network);
               if (!localRouteOpt.has_value()) {
                 // could be rejected by policy
@@ -3069,7 +3069,8 @@ void RibBase::removeLocalRoutes(const std::set<TIpPrefix>& prefixes) {
     auto coro = co_withExecutor(
         &evb_,
         folly::coro::co_invoke(
-            [this, prefix = std::move(prefix)]() -> folly::coro::Task<void> {
+            [this,
+             prefix = std::move(prefix)]() -> folly::coro::movable_task<void> {
               PrefixPathIds pfxPathIds{{prefix, kDefaultPathID}};
               co_await ribInQ_.push(RibInWithdrawal(
                   fboss::kDefaultVrf, kV4LocalPeerInfo, pfxPathIds));
@@ -3306,10 +3307,11 @@ void RibBase::applyControllerRouteDelta(
     vrf.setPendingInitialPathComputation(true);
     asyncScope_.add(co_withExecutor(
         &evb_,
-        folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
-          co_await ribInQ_.push(
-              RibInInitialPathComputation(vrfId, std::chrono::milliseconds(0)));
-        })));
+        folly::coro::co_invoke(
+            [this, vrfId]() -> folly::coro::movable_task<void> {
+              co_await ribInQ_.push(RibInInitialPathComputation(
+                  vrfId, std::chrono::milliseconds(0)));
+            })));
   }
 }
 

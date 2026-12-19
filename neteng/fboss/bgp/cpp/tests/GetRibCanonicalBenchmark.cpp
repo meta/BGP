@@ -195,7 +195,7 @@ class GetRibCanonicalBenchmarkFixture {
      * blockingWait, so no fiber Baton is waited on from a non-fiber context
      * (unlike fiberPush()).
      */
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       for (size_t i = 0; i < numPrefixes; ++i) {
         /* Put i in the network portion of the /24 to avoid host-bit collisions
          */

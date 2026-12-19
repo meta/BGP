@@ -91,17 +91,17 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
   using Prefixes = std::vector<::facebook::fboss::IpPrefix>;
 
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_syncFibInVrf,
       (int16_t, std::unique_ptr<Routes>, int32_t),
       (override));
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_addUnicastRoutesInVrf,
       (int16_t, std::unique_ptr<Routes>, int32_t),
       (override));
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_deleteUnicastRoutesInVrf,
       (int16_t, std::unique_ptr<Prefixes>, int32_t),
       (override));
@@ -111,11 +111,11 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
    *
    * @param p_clientId Client ID making the request.
    * @param p_routes Vector of unicast routes to synchronize.
-   * @return folly::coro::Task<void> Task representing the asynchronous
+   * @return folly::coro::movable_task<void> Task representing the asynchronous
    * operation.
    */
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_syncFib,
       (int16_t p_clientId,
        std::unique_ptr<::std::vector<::facebook::fboss::UnicastRoute>>
@@ -127,11 +127,11 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
    *
    * @param p_clientId Client ID making the request.
    * @param p_routes Vector of IP prefixes to delete.
-   * @return folly::coro::Task<void> Task representing the asynchronous
+   * @return folly::coro::movable_task<void> Task representing the asynchronous
    * operation.
    */
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_deleteUnicastRoutes,
       (int16_t p_clientId,
        std::unique_ptr<::std::vector<::facebook::fboss::IpPrefix>> p_routes),
@@ -142,11 +142,11 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
    *
    * @param p_clientId Client ID making the request.
    * @param p_routes Vector of unicast routes to add.
-   * @return folly::coro::Task<void> Task representing the asynchronous
+   * @return folly::coro::movable_task<void> Task representing the asynchronous
    * operation.
    */
   MOCK_METHOD(
-      (folly::coro::Task<void>),
+      (folly::coro::movable_task<void>),
       co_addUnicastRoutes,
       (int16_t p_clientId,
        std::unique_ptr<::std::vector<::facebook::fboss::UnicastRoute>>
@@ -156,11 +156,11 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
   /**
    * @brief Mock method for getting the alive since timestamp.
    *
-   * @return folly::coro::Task<::std::int64_t> Task representing the
+   * @return folly::coro::movable_task<::std::int64_t> Task representing the
    * asynchronous operation.
    */
   MOCK_METHOD(
-      (folly::coro::Task<::std::int64_t>),
+      (folly::coro::movable_task<::std::int64_t>),
       co_aliveSince,
       (),
       (override));
@@ -168,11 +168,11 @@ class MockFbossCtrlSvIf : public facebook::fboss::FbossCtrlSvIf {
   /**
    * @brief Mock method for getting the switch run state.
    *
-   * @return folly::coro::Task<::facebook::fboss::SwitchRunState> Task
+   * @return folly::coro::movable_task<::facebook::fboss::SwitchRunState> Task
    * representing the asynchronous operation.
    */
   MOCK_METHOD(
-      (folly::coro::Task<::facebook::fboss::SwitchRunState>),
+      (folly::coro::movable_task<::facebook::fboss::SwitchRunState>),
       co_getSwitchRunState,
       (),
       (override));

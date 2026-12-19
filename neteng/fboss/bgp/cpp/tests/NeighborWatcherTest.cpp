@@ -381,7 +381,7 @@ class NeighborWatcherTestFixture : public ::testing::Test {
    * @brief Create a FSDB delta subscriber to root /
    * Used to test Mocked FSDB only.
    */
-  folly::coro::Task<void> createFsdbDeltaSubscriber() {
+  folly::coro::movable_task<void> createFsdbDeltaSubscriber() {
     folly::coro::Baton subReady;
     auto stateCb = [&](auto /* oldstate */,
                        auto newstate,
@@ -417,7 +417,7 @@ class NeighborWatcherTestFixture : public ::testing::Test {
    * @brief Create a FSDB path subscriber to /agent/config/sw
    * Used to test Mocked FSDB only.
    */
-  folly::coro::Task<void> createFsdbPathSubscriber() {
+  folly::coro::movable_task<void> createFsdbPathSubscriber() {
     folly::coro::Baton subReady;
     auto stateCb = [&](auto /* oldstate */,
                        auto newstate,
@@ -452,7 +452,7 @@ class NeighborWatcherTestFixture : public ::testing::Test {
    * @brief Create a FSDB delta publisher to root /
    * Used to publish any delta changes to Mocked FSDB.
    */
-  folly::coro::Task<void> createFsdbDeltaPublisher() {
+  folly::coro::movable_task<void> createFsdbDeltaPublisher() {
     folly::coro::Baton publisherReady;
     auto stateCb = [&](FsdbStreamClient::State oldState,
                        FsdbStreamClient::State newState) {
@@ -475,7 +475,7 @@ class NeighborWatcherTestFixture : public ::testing::Test {
    * @brief Create a FSDB state publisher to /agent/config/sw
    * Used to publish switchConfig to Mocked FSDB.
    */
-  folly::coro::Task<void> createFsdbStatePublisher() {
+  folly::coro::movable_task<void> createFsdbStatePublisher() {
     folly::coro::Baton publisherReady;
     fsdbPubSubManager_->createStatePathPublisher(
         kRootPath.agent().config().sw().tokens(),

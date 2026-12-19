@@ -116,7 +116,7 @@ QueueSizeMapT Watchdog::getQueueSizes(
   return queueSizes;
 }
 
-folly::coro::Task<void> Watchdog::monitorSystemMetricsLoop() {
+folly::coro::movable_task<void> Watchdog::monitorSystemMetricsLoop() {
   XLOG(INFO, "Starting system metrics monitoring coro task");
 
   while (true) {
@@ -179,7 +179,7 @@ void Watchdog::updateSystemMetrics() {
   }
 }
 
-folly::coro::Task<void> Watchdog::snapshotHeartbeatsLoop() {
+folly::coro::movable_task<void> Watchdog::snapshotHeartbeatsLoop() {
   XLOG(INFO, "Starting heartbeat snapshot coro task");
 
   static const std::vector<std::string> kHeartbeatModules = {
@@ -234,7 +234,7 @@ Watchdog::getHeartbeatSnapshots() const {
   return *heartbeatSnapshots_.rlock();
 }
 
-folly::coro::Task<void> Watchdog::dumpHeapProfileLoop(
+folly::coro::movable_task<void> Watchdog::dumpHeapProfileLoop(
     const int32_t intervalInSecond) {
   XLOGF(
       INFO,

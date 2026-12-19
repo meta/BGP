@@ -307,7 +307,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   void deleteVrf(VrfId vrfId);
 
-  folly::coro::Task<void> co_deleteVrf(VrfId vrfId);
+  folly::coro::movable_task<void> co_deleteVrf(VrfId vrfId);
 
   // Return the routing table for `vrfId`, or nullptr if it does not exist.
   RibVrf* FOLLY_NULLABLE findVrf(VrfId vrfId) noexcept;
@@ -909,7 +909,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
       const std::function<bool(const RouteInfo&)>& pathFilter);
 
   // The coro task to asynchronously process local routes
-  folly::coro::Task<void> processLocalRoutesRoutine() noexcept;
+  folly::coro::movable_task<void> processLocalRoutesRoutine() noexcept;
 
   /*
    * [Rib <-> PeerManagerBase]
@@ -923,7 +923,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    *  - PauseBestPathAndFibProgramming
    *  - ResumeBestPathAndFibProgramming
    */
-  folly::coro::Task<void> processRibInMsgLoop() noexcept;
+  folly::coro::movable_task<void> processRibInMsgLoop() noexcept;
 
   void processRibInAnnouncement(
       RibVrf& vrf,
@@ -1037,8 +1037,8 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * This section contains the methods to handle interaction between RIB and
    * FibFboss/FibDev
    */
-  folly::coro::Task<void> processFibProgrammingMsgLoop() noexcept;
-  folly::coro::Task<void> processFibMsgLoop() noexcept;
+  folly::coro::movable_task<void> processFibProgrammingMsgLoop() noexcept;
+  folly::coro::movable_task<void> processFibMsgLoop() noexcept;
 
   void handleFibProgrammedMessage(
       const Fib::FibProgrammedMessage& msg) noexcept;
@@ -1102,7 +1102,8 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * Process RibPolicy message loop. Pure virtual — each subclass provides
    * its own dispatch covering the policy types it supports.
    */
-  virtual folly::coro::Task<void> processRibPolicyMsgLoop() noexcept = 0;
+  virtual folly::coro::movable_task<void>
+  processRibPolicyMsgLoop() noexcept = 0;
 
   /*
    * Shared rib-policy message handlers used by every platform
@@ -1195,13 +1196,13 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    *
    * @return None.
    */
-  folly::coro::Task<void> monitorRouteChurn() noexcept;
+  folly::coro::movable_task<void> monitorRouteChurn() noexcept;
 
   /*
    * Periodically export BgpProfiler stats to ODS counters.
    * Only active when --bgp_coro_profiler_export_ods is set.
    */
-  folly::coro::Task<void> co_exportProfilerStatsLoop() noexcept;
+  folly::coro::movable_task<void> co_exportProfilerStatsLoop() noexcept;
 
   // Increment the number of prefixes learnt/withdrawn for route churn detection
   void incrementPrefixCountForRouteChurn(uint64_t count) noexcept;

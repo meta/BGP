@@ -44,7 +44,7 @@ class RibBB : public RibBase {
    * RibBase::cleanupPlatform().
    */
   void cleanupPlatform() noexcept override;
-  folly::coro::Task<void> processRibPolicyMsgLoop() noexcept override;
+  folly::coro::movable_task<void> processRibPolicyMsgLoop() noexcept override;
   void replaceRibPolicy(
       std::unique_ptr<RibPolicy> newRibPolicy,
       bool isBootstrap = false) override;

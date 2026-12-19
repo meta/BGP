@@ -2867,7 +2867,7 @@ CO_TEST_F(
 
   std::thread evbThread([this]() { evb_->loopForever(); });
 
-  auto clearAndUnblock = [&]() -> folly::coro::Task<void> {
+  auto clearAndUnblock = [&]() -> folly::coro::movable_task<void> {
     while (!adjRibOutGroup_->hasBlockedPeers()) {
       co_await folly::coro::co_reschedule_on_current_executor;
     }
@@ -2917,7 +2917,7 @@ CO_TEST_F(AdjRibGroupDistributionFixture, CommittedEorCountDoesNotCrossClear) {
 
   std::thread evbThread([this]() { evb_->loopForever(); });
 
-  auto clearAndUnblock = [&]() -> folly::coro::Task<void> {
+  auto clearAndUnblock = [&]() -> folly::coro::movable_task<void> {
     while (!adjRibOutGroup_->hasBlockedPeers()) {
       co_await folly::coro::co_reschedule_on_current_executor;
     }

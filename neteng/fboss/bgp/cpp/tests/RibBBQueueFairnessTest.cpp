@@ -45,7 +45,7 @@ class QueueFairnessRibBB final : public RibBB {
     enqueueRibPolicyMsg(RouteFilterPolicyClearMsg{});
   }
 
-  folly::coro::Task<void> processPolicyQueue() noexcept {
+  folly::coro::movable_task<void> processPolicyQueue() noexcept {
     co_await RibBB::processRibPolicyMsgLoop();
   }
 

@@ -118,7 +118,7 @@ class AdjRibOutboundFixture : public ::testing::Test {
         postPolicyInfo);
   }
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::optional<nettools::bgplib::FiberBgpPeer::InputMessageT>>
   popFromEgressQueue() {
     /*

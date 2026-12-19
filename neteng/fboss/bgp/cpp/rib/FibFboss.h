@@ -73,7 +73,7 @@ class FibFboss : public Fib {
       VrfId vni,
       bool enableFibOutTracking) override;
 
-  folly::coro::Task<void> program(
+  folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 
@@ -154,8 +154,8 @@ class FibFboss : public Fib {
   bool initialFibSynced_{false};
 
   // coroutine for periodic keep-alive
-  folly::coro::Task<void> keepAliveRoutine();
-  folly::coro::Task<void> keepAlive();
+  folly::coro::movable_task<void> keepAliveRoutine();
+  folly::coro::movable_task<void> keepAlive();
 
   bool canProgramVrf(VrfId vrfId, bool isSync) const;
 

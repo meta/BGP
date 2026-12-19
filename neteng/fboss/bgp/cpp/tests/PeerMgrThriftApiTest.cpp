@@ -92,11 +92,11 @@ TEST_F(PeerManagerTestFixture, GetBgpSessionEoRStatusTest) {
       sessionTerminateBaton_);
   mockPeerMgr->adjRibs_[peerId] = adjRib;
 
-  EXPECT_CALL(*adjRib, stop()).WillRepeatedly([]() -> folly::coro::Task<void> {
-    co_return;
-  });
+  EXPECT_CALL(*adjRib, stop())
+      .WillRepeatedly([]() -> folly::coro::movable_task<void> { co_return; });
   EXPECT_CALL(*adjRib, cleanupGrState(testing::_))
-      .WillRepeatedly([](bool) -> folly::coro::Task<void> { co_return; });
+      .WillRepeatedly(
+          [](bool) -> folly::coro::movable_task<void> { co_return; });
 
   auto peerMgrThread = mockPeerMgr->runInThread();
   auto sessionMgrThread = sessionMgr->runInThread();
@@ -916,11 +916,11 @@ TEST_F(PeerManagerTestFixture, GetBgpSessionAdjRibMessageCountsTest) {
    * during peer-manager shutdown; delegate them to no-op coroutines so awaiting
    * them does not hit a default-constructed Task.
    */
-  EXPECT_CALL(*adjRib, stop()).WillRepeatedly([]() -> folly::coro::Task<void> {
-    co_return;
-  });
+  EXPECT_CALL(*adjRib, stop())
+      .WillRepeatedly([]() -> folly::coro::movable_task<void> { co_return; });
   EXPECT_CALL(*adjRib, cleanupGrState(testing::_))
-      .WillRepeatedly([](bool) -> folly::coro::Task<void> { co_return; });
+      .WillRepeatedly(
+          [](bool) -> folly::coro::movable_task<void> { co_return; });
 
   auto mockPeerMgrThread = mockPeerMgr->runInThread();
   auto sessionMgrThread = sessionMgr->runInThread();

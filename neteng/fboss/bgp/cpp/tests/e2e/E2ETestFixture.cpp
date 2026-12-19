@@ -383,7 +383,9 @@ bool E2ETestFixture::waitForSessionTerminationBaton(
       peerAddr.str());
   const auto waitResult = folly::coro::blockingWait(
       folly::coro::timed_wait(
-          [&]() -> folly::coro::Task<void> { co_await *terminationBaton; }(),
+          [&]() -> folly::coro::movable_task<void> {
+            co_await *terminationBaton;
+          }(),
           timeout));
   if (!waitResult.has_value()) {
     XLOGF(
@@ -408,8 +410,9 @@ void E2ETestFixture::beginPeerSessionTermination(
 
   auto batonIt = peerManager_->sessionTerminateBatons_.find(peerId);
   ASSERT_NE(batonIt, peerManager_->sessionTerminateBatons_.end());
-  folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *batonIt->second; }());
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
+    co_await *batonIt->second;
+  }());
 }
 
 void E2ETestFixture::completePeerSessionTermination(
@@ -441,8 +444,9 @@ void E2ETestFixture::bringDownPeerWithGr(const folly::IPAddress& peerAddr) {
 
   auto batonIt = peerManager_->sessionTerminateBatons_.find(peerId);
   ASSERT_NE(batonIt, peerManager_->sessionTerminateBatons_.end());
-  folly::coro::blockingWait(
-      [&]() -> folly::coro::Task<void> { co_await *batonIt->second; }());
+  folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
+    co_await *batonIt->second;
+  }());
 
   FiberBgpPeer::ObservableStateT terminateEvent{
       .peerId = peerId,

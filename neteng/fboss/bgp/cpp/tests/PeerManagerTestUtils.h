@@ -63,7 +63,7 @@ void createGrState(std::vector<BgpPeerId> peerIds, bool staleTime = false);
 
 bool isGrStateExists();
 
-folly::coro::Task<void> waitForConsumerTimerExpiry() noexcept;
+folly::coro::movable_task<void> waitForConsumerTimerExpiry() noexcept;
 
 class TestSessionManager : public facebook::bgp::SessionManager {
  public:
@@ -271,7 +271,7 @@ class PeerManagerTestFixture : public ::testing::Test {
    * is enabled. Convenient for tests that want to wait before checking
    * for some adjRib state.
    */
-  folly::coro::Task<void> waitForAdjRibsToProcessUpdates(
+  folly::coro::movable_task<void> waitForAdjRibsToProcessUpdates(
       folly::EventBase& evb,
       std::vector<std::shared_ptr<AdjRib::AdjRibOutQueueT>> queues);
 };

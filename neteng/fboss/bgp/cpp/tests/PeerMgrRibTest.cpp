@@ -251,7 +251,7 @@ class RibInitialAnnouncementTestFixture : public PeerManagerTestFixture {
    * to check the invariant that the boundedAdjRibOutQ_ should finally contain
    * two announcements and one EoR at the time that this method is called.
    */
-  folly::coro::Task<void> verifyTwoAnnouncementsWithEoR() {
+  folly::coro::movable_task<void> verifyTwoAnnouncementsWithEoR() {
     std::optional<FiberBgpPeer::InputMessageT> msg;
     int numAnnouncements = 0;
     /* Count number of announcements seen until EoR. */

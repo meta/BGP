@@ -240,7 +240,7 @@ class PretendMonitor {
   }
 
  private:
-  folly::coro::Task<void> consumeLoop(
+  folly::coro::movable_task<void> consumeLoop(
       apache::thrift::ClientBufferedStream<TBgpRouteDelta> stream) {
     auto gen = std::move(stream).toAsyncGenerator();
     while (true) {

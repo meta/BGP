@@ -60,12 +60,13 @@ class BoundedWaitTimeout : public std::runtime_error {
 };
 
 namespace detail {
-/* Extract T from folly::coro::Task<T>; used to deduce pop() return type. */
+/* Extract T from folly::coro::movable_task<T>; used to deduce pop() return
+ * type. */
 template <typename T>
 struct CoroTaskValue;
 
 template <typename T>
-struct CoroTaskValue<folly::coro::Task<T>> {
+struct CoroTaskValue<folly::coro::movable_task<T>> {
   using type = T;
 };
 
@@ -88,7 +89,7 @@ using PopResultT =
  * Any other exception (e.g. queue closed) propagates unchanged.
  */
 template <typename Queue>
-folly::coro::Task<detail::PopResultT<Queue>> boundedPop(
+folly::coro::movable_task<detail::PopResultT<Queue>> boundedPop(
     Queue& q,
     folly::StringPiece queueName,
     std::chrono::seconds timeout = kDefaultPopTimeout) {

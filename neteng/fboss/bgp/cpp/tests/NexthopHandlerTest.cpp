@@ -57,7 +57,7 @@ class MockFibAgentServiceHandler
       : eventBaseThread_("MockFibAgentThread") {}
 
   MOCK_METHOD(
-      folly::coro::Task<apache::thrift::ServerStream<
+      folly::coro::movable_task<apache::thrift::ServerStream<
           openr::thrift::StreamNextHopStatusResponse>>,
       co_streamNextHopStatus,
       (std::unique_ptr<openr::thrift::StreamNextHopStatusRequest>),
@@ -227,7 +227,7 @@ TEST_F(NexthopHandlerTestFixture, TestStreamNextHopStatus) {
   EXPECT_CALL(*mockFibAgentHandler_, co_streamNextHopStatus)
       .WillOnce(
           [this](std::unique_ptr<openr::thrift::StreamNextHopStatusRequest> req)
-              -> folly::coro::Task<apache::thrift::ServerStream<
+              -> folly::coro::movable_task<apache::thrift::ServerStream<
                   openr::thrift::StreamNextHopStatusResponse>> {
             // Create a stream that will yield responses
             auto [stream, publisher] = apache::thrift::ServerStream<
@@ -304,7 +304,7 @@ TEST_F(NexthopHandlerTestFixture, TestStreamNextHopStatusUpdate) {
   EXPECT_CALL(*mockFibAgentHandler_, co_streamNextHopStatus)
       .WillOnce(
           [this](std::unique_ptr<openr::thrift::StreamNextHopStatusRequest> req)
-              -> folly::coro::Task<apache::thrift::ServerStream<
+              -> folly::coro::movable_task<apache::thrift::ServerStream<
                   openr::thrift::StreamNextHopStatusResponse>> {
             // Create a stream that will yield responses
             auto [stream, publisher] = apache::thrift::ServerStream<
@@ -390,7 +390,7 @@ TEST_F(NexthopHandlerTestFixture, TestDuplicateResponses) {
   EXPECT_CALL(*mockFibAgentHandler_, co_streamNextHopStatus)
       .WillOnce(
           [this](std::unique_ptr<openr::thrift::StreamNextHopStatusRequest> req)
-              -> folly::coro::Task<apache::thrift::ServerStream<
+              -> folly::coro::movable_task<apache::thrift::ServerStream<
                   openr::thrift::StreamNextHopStatusResponse>> {
             // Create a stream that will yield responses
             auto [stream, publisher] = apache::thrift::ServerStream<
@@ -498,7 +498,7 @@ TEST_F(NexthopHandlerTestFixture, TestStreamErrorOrEmptyResponseRecovery) {
   EXPECT_CALL(*mockFibAgentHandler_, co_streamNextHopStatus)
       .WillRepeatedly(
           [this](std::unique_ptr<openr::thrift::StreamNextHopStatusRequest> req)
-              -> folly::coro::Task<apache::thrift::ServerStream<
+              -> folly::coro::movable_task<apache::thrift::ServerStream<
                   openr::thrift::StreamNextHopStatusResponse>> {
             int currentCall = ++streamCallCount;
             XLOGF(INFO, "Stream call count: {}", currentCall);
@@ -607,8 +607,9 @@ CO_TEST_F(
   // Set up mock so the background stream routine doesn't fail unexpectedly
   EXPECT_CALL(*mockFibAgentHandler_, co_streamNextHopStatus)
       .WillRepeatedly(
-          [this](auto) -> folly::coro::Task<apache::thrift::ServerStream<
-                           openr::thrift::StreamNextHopStatusResponse>> {
+          [this](auto)
+              -> folly::coro::movable_task<apache::thrift::ServerStream<
+                  openr::thrift::StreamNextHopStatusResponse>> {
             auto [stream, publisher] = apache::thrift::ServerStream<
                 openr::thrift::StreamNextHopStatusResponse>::createPublisher();
             mockFibAgentHandler_->setPublisher(std::move(publisher));

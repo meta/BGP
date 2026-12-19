@@ -294,7 +294,7 @@ std::optional<FibOutRoute> FibEbb::updateUnicastRoute(
       : std::nullopt;
 }
 
-folly::coro::Task<void> FibEbb::program(bool isSync, VrfId vrfId) {
+folly::coro::movable_task<void> FibEbb::program(bool isSync, VrfId vrfId) {
   XLOG(DBG3, "Fib EBB Starting fib program coroutine");
 
   if (!client_) {
@@ -437,7 +437,7 @@ folly::coro::Task<void> FibEbb::program(bool isSync, VrfId vrfId) {
   co_return;
 }
 
-folly::coro::Task<void> FibEbb::keepAliveRoutine() {
+folly::coro::movable_task<void> FibEbb::keepAliveRoutine() {
   XLOG(DBG3, "Fib EBB Starting fib keepalive coroutine");
   while (true) {
     // when cancelAndJoinAsync is called, guaranteed to exit
@@ -451,7 +451,7 @@ folly::coro::Task<void> FibEbb::keepAliveRoutine() {
   co_return;
 }
 
-folly::coro::Task<void> FibEbb::keepAlive() {
+folly::coro::movable_task<void> FibEbb::keepAlive() {
   if (!client_) {
     connectAgent();
   }

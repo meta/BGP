@@ -827,7 +827,7 @@ TEST_F(FibFbossUtilFixture, ControllerVxlanProgramsAndWithdrawsInTenantVrf) {
       .WillOnce(
           [&](int16_t,
               std::unique_ptr<MockFbossCtrlSvIf::Routes> routes,
-              int32_t) -> folly::coro::Task<void> {
+              int32_t) -> folly::coro::movable_task<void> {
             EXPECT_EQ(1, routes->size());
             for (const auto& route : *routes) {
               EXPECT_EQ(*expectedRoute.dest(), *route.dest());

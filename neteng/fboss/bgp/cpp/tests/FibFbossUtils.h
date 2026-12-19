@@ -86,7 +86,8 @@ class FibFbossUtilFixture : public ::testing::Test {
    *
    * @param expectedDelay Expected delay to receive the full sync request.
    */
-  folly::coro::Task<void> verifyDelayedFullSyncRequest(uint32_t expectedDelay) {
+  folly::coro::movable_task<void> verifyDelayedFullSyncRequest(
+      uint32_t expectedDelay) {
     // Record the start time of the test
     auto start = std::chrono::steady_clock::now();
     /*
@@ -112,7 +113,7 @@ class FibFbossUtilFixture : public ::testing::Test {
    * then checks that the message is a FibSyncReq and that at least
    * expectedDelay have passed since the start of the test.
    */
-  folly::coro::Task<void> verifyImmediateFullSyncRequest() {
+  folly::coro::movable_task<void> verifyImmediateFullSyncRequest() {
     // Record the start time of the test
     auto start = std::chrono::steady_clock::now();
     /*
@@ -141,7 +142,7 @@ class FibFbossUtilFixture : public ::testing::Test {
    * @brief Coroutine to simulate a syncFib response.
    *
    */
-  folly::coro::Task<void> returnSyncFibResp() {
+  folly::coro::movable_task<void> returnSyncFibResp() {
     co_return;
   }
 

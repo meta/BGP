@@ -3166,8 +3166,7 @@ folly::CIDRNetwork controllerRoutePrefix(
 
 RibVrf& RibBase::getVrfForControllerRoutes(VrfId vrfId) {
   CHECK(evb_.isInEventBaseThread());
-  constexpr int32_t kMaxVni = (1 << 24) - 1;
-  if (vrfId <= fboss::kQuarantineVrfId || vrfId > kMaxVni) {
+  if (!fboss::isValidVxlanRouteVrfId(vrfId)) {
     throw BgpError(fmt::format("Invalid Controller route VRF {}", vrfId));
   }
   auto* vrf = findVrf(vrfId);

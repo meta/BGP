@@ -1009,6 +1009,83 @@ class BgpControllerRouteRpcTest : public BgpCreateVrfRpcTest {
   }
 };
 
+TEST_F(BgpQuarantineVrfRpcTest, ControllerRouteRpcsPreserveOtherVrfs) {
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
+  SCOPE_EXIT {
+    folly::coro::blockingWait(rib_->getRibAsyncScope().cancelAndJoinAsync());
+  };
+  TControllerRouteDelta delta;
+  delta.version() = 1;
+  auto& route = delta.upserts()->emplace_back();
+  route.prefix() = network::toIPPrefix("2001:db8:100::", 64);
+  route.remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::1"));
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+  client_->sync_createVrf(kCreationVrfId);
+  client_->sync_applyControllerRouteDelta(kCreationVrfId, delta);
+  TControllerRouteState tenant;
+  client_->sync_getControllerRoutes(tenant, kCreationVrfId);
+
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, delta);
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, delta);
+  TControllerRouteState state;
+  client_->sync_getControllerRoutes(state, fboss::kQuarantineVrfId);
+  EXPECT_EQ(1, state.version().value_or(-1));
+  EXPECT_EQ(*delta.upserts(), *state.routes());
+
+  delta.version() = 2;
+  delta.previousVersion() = 1;
+  delta.replaceExisting() = true;
+  delta.upserts()->front().remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::2"));
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, delta);
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, delta);
+  client_->sync_getControllerRoutes(state, fboss::kQuarantineVrfId);
+  EXPECT_EQ(2, state.version().value_or(-1));
+  EXPECT_EQ(*delta.upserts(), *state.routes());
+  const auto before = state;
+  auto invalid = delta;
+  invalid.version() = 3;
+  invalid.previousVersion() = 2;
+  invalid.upserts()->front().nextHopVrfId() = fboss::kQuarantineVrfId;
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, invalid),
+      thrift::BgpBaseError);
+  client_->sync_getControllerRoutes(state, fboss::kQuarantineVrfId);
+  EXPECT_EQ(before, state);
+
+  TControllerRouteDelta withdrawal;
+  withdrawal.version() = 3;
+  withdrawal.previousVersion() = 2;
+  withdrawal.withdrawals()->push_back(*delta.upserts()->front().prefix());
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, withdrawal);
+  client_->sync_applyControllerRouteDelta(fboss::kQuarantineVrfId, withdrawal);
+  client_->sync_getControllerRoutes(state, fboss::kQuarantineVrfId);
+  EXPECT_EQ(3, state.version().value_or(-1));
+  EXPECT_TRUE(state.routes()->empty());
+  client_->sync_getControllerRoutes(state, kCreationVrfId);
+  EXPECT_EQ(tenant, state);
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, fboss::kDefaultVrf),
+      thrift::BgpBaseError);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpControllerRouteRpcTest, QuarantineRpcsRejectAbsentStartupContext) {
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
+  EXPECT_FALSE(FLAGS_enable_quarantine_vrf);
+  TControllerRouteState state;
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, fboss::kQuarantineVrfId),
+      thrift::BgpBaseError);
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(
+          fboss::kQuarantineVrfId, makeDelta()),
+      thrift::BgpBaseError);
+  EXPECT_EQ(nullptr, getContexts(fboss::kQuarantineVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
 TEST_F(BgpControllerRouteRpcTest, AppliesDeltaAndReadsItBackOverThrift) {
   rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
   client_->sync_createVrf(kCreationVrfId);
@@ -1031,14 +1108,15 @@ TEST_F(BgpControllerRouteRpcTest, AppliesDeltaAndReadsItBackOverThrift) {
 }
 
 TEST_F(BgpControllerRouteRpcTest, RejectsInvalidVrfAndMissingDelta) {
-  constexpr int32_t kInvalidVrfId = -1;
   TControllerRouteState state;
-  EXPECT_THROW(
-      client_->sync_getControllerRoutes(state, kInvalidVrfId),
-      thrift::BgpBaseError);
-  EXPECT_THROW(
-      client_->sync_applyControllerRouteDelta(kInvalidVrfId, makeDelta()),
-      thrift::BgpBaseError);
+  for (const int32_t vrfId : {-1, fboss::kQuarantineVrfId - 1, 1 << 24}) {
+    SCOPED_TRACE(vrfId);
+    EXPECT_THROW(
+        client_->sync_getControllerRoutes(state, vrfId), thrift::BgpBaseError);
+    EXPECT_THROW(
+        client_->sync_applyControllerRouteDelta(vrfId, makeDelta()),
+        thrift::BgpBaseError);
+  }
   EXPECT_THROW(
       folly::coro::blockingWait(
           service_->co_applyControllerRouteDelta(kCreationVrfId, nullptr)),

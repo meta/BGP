@@ -18,6 +18,8 @@
 #include <gtest/gtest.h>
 
 #define RibBase_TEST_FRIENDS                                                   \
+  FRIEND_TEST(                                                                 \
+      QuarantineRibFixture, ControllerRoutesStayScopedUntilFibAcknowledges);   \
   FRIEND_TEST(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges);    \
   FRIEND_TEST(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf);        \
   FRIEND_TEST(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig);       \
@@ -464,6 +466,10 @@ TEST_F(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig) {
 
   rib_->getEventBase().runInEventBaseThreadAndWait([&] {
     rib_->createVrf(kTenantVrf);
+    // Both contexts must exist so an absent VRF cannot mask a range error.
+    rib_->createVrf(kOutsideVniRange - 1);
+    rib_->createVrf(kOutsideVniRange);
+    EXPECT_NO_THROW(rib_->getControllerRoutes(kOutsideVniRange - 1));
     const auto expectRejected = [&](VrfId vrfId) {
       SCOPED_TRACE(vrfId);
       EXPECT_THROW(
@@ -493,6 +499,114 @@ TEST_F(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig) {
         .WillByDefault(testing::Return(std::optional<std::string>{}));
     rib_->bgpInVrfSupported_ = true;
     expectRejected(kTenantVrf);
+  });
+}
+
+class QuarantineRibFixture : public RibFixture {
+ public:
+  void SetUp() override {
+    FLAGS_enable_quarantine_vrf = true;
+    RibFixture::SetUp();
+  }
+};
+
+TEST_F(QuarantineRibFixture, ControllerRoutesStayScopedUntilFibAcknowledges) {
+  constexpr VrfId kTenantVrf{42};
+  constexpr VrfId kQuarantineVrf{fboss::kQuarantineVrfId};
+  const auto initial = makeInitialControllerRouteDelta();
+  const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
+  const BgpPeerId localPeer{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId};
+  auto otherAttrs = attr_->clone();
+  otherAttrs->setNexthop(folly::IPAddress("2001:db8:300::1"));
+  otherAttrs->publish();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    fib_->setFibProgrammedMessageHandler([this](const auto& message) {
+      rib_->handleFibProgrammedMessage(message);
+    });
+    rib_->addRoutesInVrf(fboss::kDefaultVrf, {{otherAttrs, {prefix}}});
+    rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(kTenantVrf, {{otherAttrs, {prefix}}});
+  });
+  auto defaultFib = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  ASSERT_TRUE(std::move(defaultFib).wait(std::chrono::seconds(10)).isReady());
+  ASSERT_TRUE(
+      std::holds_alternative<RibInitialAnnouncementStart>(
+          folly::coro::blockingWait(ribOutQ_.pop()).payload));
+  ASSERT_TRUE(
+      std::holds_alternative<RibOutAnnouncement>(
+          folly::coro::blockingWait(ribOutQ_.pop()).payload));
+
+  EXPECT_CALL(
+      *fib_,
+      updateControllerVxlanRoute(
+          prefix, _, _, fboss::kDefaultVrf, kQuarantineVrf, _))
+      .Times(2);
+  auto programmed = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    ASSERT_NE(nullptr, rib_->findVrf(kQuarantineVrf));
+    rib_->applyControllerRouteDelta(kQuarantineVrf, initial);
+  });
+  ASSERT_TRUE(std::move(programmed).wait(std::chrono::seconds(10)).isReady());
+
+  auto replacement = initial;
+  replacement.version() = 2;
+  replacement.previousVersion() = 1;
+  replacement.replaceExisting() = true;
+  replacement.upserts()->front().remoteVtep() =
+      network::toBinaryAddress(folly::IPAddress("2001:db8:200::2"));
+  programmed = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->applyControllerRouteDelta(kQuarantineVrf, replacement);
+    rib_->applyControllerRouteDelta(kQuarantineVrf, replacement);
+    auto invalid = replacement;
+    invalid.version() = 3;
+    invalid.previousVersion() = 2;
+    invalid.upserts()->front().nextHopVrfId() = kQuarantineVrf;
+    const auto before = rib_->getControllerRoutes(kQuarantineVrf);
+    EXPECT_THROW(
+        rib_->applyControllerRouteDelta(kQuarantineVrf, invalid),
+        thrift::BgpBaseError);
+    EXPECT_EQ(before, rib_->getControllerRoutes(kQuarantineVrf));
+  });
+  ASSERT_TRUE(std::move(programmed).wait(std::chrono::seconds(10)).isReady());
+
+  std::optional<Fib::FibProgrammedMessage> withdrawalAck;
+  programmed = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    fib_->setFibProgrammedMessageHandler([&](const auto& message) {
+      EXPECT_EQ(kQuarantineVrf, message.vrfId);
+      withdrawalAck.emplace(message);
+    });
+    TControllerRouteDelta withdrawal;
+    withdrawal.version() = 3;
+    withdrawal.previousVersion() = 2;
+    withdrawal.withdrawals()->push_back(*initial.upserts()->front().prefix());
+    rib_->applyControllerRouteDelta(kQuarantineVrf, withdrawal);
+    rib_->applyControllerRouteDelta(kQuarantineVrf, withdrawal);
+    const auto state = rib_->getControllerRoutes(kQuarantineVrf);
+    EXPECT_EQ(3, state.version().value_or(-1));
+    EXPECT_TRUE(state.routes()->empty());
+    EXPECT_TRUE(*state.withdrawalsPending());
+  });
+  ASSERT_TRUE(std::move(programmed).wait(std::chrono::seconds(10)).isReady());
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    ASSERT_TRUE(withdrawalAck.has_value());
+    EXPECT_TRUE(
+        *rib_->getControllerRoutes(kQuarantineVrf).withdrawalsPending());
+    rib_->handleFibProgrammedMessage(*withdrawalAck);
+    EXPECT_FALSE(
+        *rib_->getControllerRoutes(kQuarantineVrf).withdrawalsPending());
+    for (const auto vrfId : {fboss::kDefaultVrf, kTenantVrf}) {
+      const auto& entry = rib_->findVrf(vrfId)->ribEntries().at(prefix);
+      const auto path = entry.getRouteInfo(localPeer, kDefaultPathID);
+      ASSERT_NE(nullptr, path);
+      EXPECT_EQ(*otherAttrs, *path->attrs);
+    }
+    EXPECT_EQ(0, ribOutQ_.size());
+    fib_->setFibProgrammedMessageHandler([this](const auto& message) {
+      rib_->handleFibProgrammedMessage(message);
+    });
   });
 }
 

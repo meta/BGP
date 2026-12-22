@@ -916,7 +916,11 @@ class BgpServiceBase
    * service is exiting. The caller has already passed request protection and
    * holds its in-execution count.
    */
-  std::optional<thrift::BgpBaseError> checkVrfRequest(int32_t vrfId) const;
+  std::optional<thrift::BgpBaseError> checkVrfLifecycleRequest(
+      int32_t vrfId) const;
+
+  std::optional<thrift::BgpBaseError> checkControllerRouteRequest(
+      int32_t vrfId) const;
 
 #ifdef BgpServiceBase_TEST_FRIENDS
   BgpServiceBase_TEST_FRIENDS

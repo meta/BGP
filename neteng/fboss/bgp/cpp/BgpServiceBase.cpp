@@ -219,7 +219,7 @@ thrift::BgpBaseError requestRejectWrapper(int32_t vrfId, const char* reason) {
 
 } // namespace
 
-std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfRequest(
+std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfLifecycleRequest(
     int32_t vrfId) const {
   if (vrfId < 0) {
     return requestRejectWrapper(vrfId, "the VRF ID must be non-negative");
@@ -241,6 +241,18 @@ std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfRequest(
   return std::nullopt;
 }
 
+std::optional<thrift::BgpBaseError> BgpServiceBase::checkControllerRouteRequest(
+    int32_t vrfId) const {
+  if (!fboss::isValidVxlanRouteVrfId(vrfId)) {
+    return requestRejectWrapper(
+        vrfId, "Controller routes require a quarantine or tenant VXLAN VRF");
+  }
+  if (exitInitiated_.load(std::memory_order_relaxed)) {
+    return requestRejectWrapper(vrfId, "the BGP service is exiting");
+  }
+  return std::nullopt;
+}
+
 folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
   auto log = LOG_THRIFT_CALL(INFO, vrfId);
 
@@ -253,7 +265,7 @@ folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
     decrRequestsInExecution();
   };
 
-  if (auto rejection = checkVrfRequest(vrfId)) {
+  if (auto rejection = checkVrfLifecycleRequest(vrfId)) {
     co_yield folly::coro::co_error(std::move(*rejection));
   }
 
@@ -290,7 +302,7 @@ folly::coro::Task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
     decrRequestsInExecution();
   };
 
-  if (auto rejection = checkVrfRequest(vrfId)) {
+  if (auto rejection = checkVrfLifecycleRequest(vrfId)) {
     co_yield folly::coro::co_error(std::move(*rejection));
   }
 
@@ -317,7 +329,7 @@ BgpServiceBase::co_getControllerRoutes(int32_t vrfId) {
   SCOPE_EXIT {
     decrRequestsInExecution();
   };
-  if (auto rejection = checkVrfRequest(vrfId)) {
+  if (auto rejection = checkControllerRouteRequest(vrfId)) {
     co_yield folly::coro::co_error(std::move(*rejection));
   }
   co_return co_await folly::coro::co_withExecutor(
@@ -341,7 +353,7 @@ folly::coro::Task<void> BgpServiceBase::co_applyControllerRouteDelta(
   SCOPE_EXIT {
     decrRequestsInExecution();
   };
-  if (auto rejection = checkVrfRequest(vrfId)) {
+  if (auto rejection = checkControllerRouteRequest(vrfId)) {
     co_yield folly::coro::co_error(std::move(*rejection));
   }
   if (!delta) {

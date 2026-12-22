@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <fmt/format.h>
 #include <folly/coro/BlockingWait.h>
 #include <folly/coro/Task.h>
 #include <folly/futures/Future.h>
@@ -315,7 +316,9 @@ TEST_F(UpdateGroupManagerTest, SameKeyInTwoVrfsCreatesSeparateGroups) {
   auto otherVrfKey = key;
   otherVrfKey.vrfId = fboss::kQuarantineVrfId;
   EXPECT_FALSE(key == otherVrfKey);
-  EXPECT_TRUE(UpdateGroupKey::toString(otherVrfKey).ends_with("-1"));
+  EXPECT_TRUE(
+      UpdateGroupKey::toString(otherVrfKey)
+          .ends_with(fmt::format("-{}", fboss::kQuarantineVrfId)));
 
   auto defaultVrfGroup = manager.findOrCreateGroup(key, ShadowRibView::empty());
   auto otherVrfGroup =
@@ -329,7 +332,8 @@ TEST_F(UpdateGroupManagerTest, SameKeyInTwoVrfsCreatesSeparateGroups) {
   EXPECT_EQ(fboss::kDefaultVrf, defaultVrfGroup->getVrfId());
   EXPECT_EQ(fboss::kQuarantineVrfId, otherVrfGroup->getVrfId());
   EXPECT_THAT(
-      otherVrfGroup->getGroupDescriptor(), testing::HasSubstr(",vrf=1)"));
+      otherVrfGroup->getGroupDescriptor(),
+      testing::HasSubstr(fmt::format(",vrf={})", fboss::kQuarantineVrfId)));
   EXPECT_EQ(2, getNumUpdateGroupsCounter());
 }
 

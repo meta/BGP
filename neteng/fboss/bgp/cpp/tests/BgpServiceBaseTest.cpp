@@ -801,7 +801,7 @@ TEST_F(BgpCreateVrfRpcTest, ProtectionClosedRejectsWithoutCounterLeak) {
 
 /* BGP++ owns the default and quarantine VRFs; createVrf leaves them as is. */
 TEST_F(BgpCreateVrfRpcTest, RejectsDefaultAndQuarantineVrfs) {
-  for (const auto id : {0, 1}) {
+  for (const auto id : {fboss::kDefaultVrf, fboss::kQuarantineVrfId}) {
     const auto before = getContexts(id).rib;
     EXPECT_THROW(client_->sync_createVrf(id), thrift::BgpBaseError);
     EXPECT_EQ(before, getContexts(id).rib);
@@ -858,7 +858,7 @@ TEST_F(BgpDeleteVrfRpcTest, RejectsInvalidAndProtectedRequests) {
   EXPECT_THROW(client_->sync_deleteVrf(kNegativeVrfId), thrift::BgpBaseError);
 
   /* The protected VRFs are rejected and keep their contexts. */
-  for (const auto id : {0, 1}) {
+  for (const auto id : {fboss::kDefaultVrf, fboss::kQuarantineVrfId}) {
     const auto before = getContexts(id);
     EXPECT_THROW(client_->sync_deleteVrf(id), thrift::BgpBaseError);
     const auto after = getContexts(id);
@@ -1442,7 +1442,7 @@ class BgpServiceBaseGetVrfsTest : public BgpServiceBasePeerManagerVrfTest {
 };
 
 TEST_F(BgpServiceBaseGetVrfsTest, ListsVrfsFromRibAndPeerManager) {
-  constexpr VrfId kRibOnlyVrf{7};
+  constexpr VrfId kRibOnlyVrf{42};
   rib_->getEventBase().runInEventBaseThreadAndWait(
       [this]() { rib_->createVrf(kRibOnlyVrf); });
 

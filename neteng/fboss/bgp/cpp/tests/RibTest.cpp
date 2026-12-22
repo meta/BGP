@@ -291,6 +291,8 @@ namespace bgp {
 using namespace neteng::fboss::bgp::thrift;
 using namespace rib_policy;
 
+constexpr VrfId kTenantVrf{fboss::kQuarantineVrfId + 1};
+
 INSTANTIATE_TEST_SUITE_P(
     RibFixture,
     RibFixtureAddPathTestSuite,
@@ -358,7 +360,6 @@ TEST_F(RibFixture, RibOutMessageCarriesDefaultVrfId) {
 }
 
 TEST_F(RibFixture, AddDeleteRoutesInVrf) {
-  constexpr VrfId kTenantVrf{7};
   const BgpPeerId localPeer{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId};
   const auto& updatedAttr = attrHighLocalPref_;
 
@@ -433,8 +434,7 @@ TControllerRouteDelta makeInitialControllerRouteDelta() {
 } // namespace
 
 TEST_F(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig) {
-  constexpr VrfId kTenantVrf{7};
-  constexpr VrfId kMissingVrf{8};
+  constexpr VrfId kMissingVrf{kTenantVrf + 1};
   constexpr VrfId kOutsideVniRange{1 << 24};
   const auto delta = makeInitialControllerRouteDelta();
 
@@ -473,7 +473,6 @@ TEST_F(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig) {
 }
 
 TEST_F(RibFixture, InvalidControllerDeltasPreserveRibStateAndVersion) {
-  constexpr VrfId kTenantVrf{7};
   const auto initial = makeInitialControllerRouteDelta();
 
   rib_->getEventBase().runInEventBaseThreadAndWait([&] {
@@ -553,7 +552,6 @@ TEST_F(RibFixture, InvalidControllerDeltasPreserveRibStateAndVersion) {
 }
 
 TEST_F(RibFixture, ControllerDeltaReplayAndWithdrawalPreserveLocalSource) {
-  constexpr VrfId kTenantVrf{7};
   const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
   const BgpPeerId localPeer{kV4LocalPeerInfo.addr, kV4LocalPeerInfo.routerId};
   const BgpPeerId controllerPeer{
@@ -635,7 +633,6 @@ TEST_F(RibFixture, ControllerDeltaReplayAndWithdrawalPreserveLocalSource) {
 }
 
 TEST_F(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges) {
-  constexpr VrfId kTenantVrf{7};
   const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
   TControllerVxlanRoute route;
   route.prefix() = network::toIPPrefix(prefix);
@@ -705,7 +702,6 @@ TEST_F(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges) {
 }
 
 TEST_F(RibFixture, ControllerRouteReplacementClearsStaleRoutes) {
-  constexpr VrfId kTenantVrf{7};
   const auto initial = makeInitialControllerRouteDelta();
   auto replacement = initial;
   replacement.version() = 2;
@@ -725,7 +721,6 @@ TEST_F(RibFixture, ControllerRouteReplacementClearsStaleRoutes) {
 }
 
 TEST_F(RibFixture, LocalRoutesDoNotStartTenantFibSync) {
-  constexpr VrfId kTenantVrf{7};
   auto fibFuture = fib_->getFibProgramFuture();
   rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
     auto& vrf = rib_->createVrf(kTenantVrf);
@@ -738,7 +733,6 @@ TEST_F(RibFixture, LocalRoutesDoNotStartTenantFibSync) {
 }
 
 TEST_F(RibFixture, EmptyControllerSnapshotStartsTenantInitialPathComputation) {
-  constexpr VrfId kTenantVrf{7};
   TControllerRouteDelta snapshot;
   snapshot.version() = 1;
   snapshot.replaceExisting() = true;
@@ -750,7 +744,6 @@ TEST_F(RibFixture, EmptyControllerSnapshotStartsTenantInitialPathComputation) {
 }
 
 TEST_F(RibFixture, FbossTenantFibSyncWaitsForDefaultVrf) {
-  constexpr VrfId kTenantVrf{7};
   auto tenantSync = std::make_shared<folly::Promise<folly::Unit>>();
   auto tenantSyncFuture = tenantSync->getFuture();
   {
@@ -776,8 +769,7 @@ TEST_F(RibFixture, FbossTenantFibSyncWaitsForDefaultVrf) {
 }
 
 TEST_F(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf) {
-  constexpr VrfId kTenantVrf{7};
-  constexpr VrfId kBgpTenantVrf{8};
+  constexpr VrfId kBgpTenantVrf{kTenantVrf + 1};
   auto advertise = [&](VrfId vrfId) {
     rib_->createVrf(vrfId);
     rib_->handleFibProgrammedMessage(
@@ -2835,7 +2827,6 @@ std::unique_ptr<apache::thrift::Client<TBgpService>> makeServiceTestClient(
  * default-VRF or empty data.
  */
 TEST_F(RibFixture, InVrfHandlersReadSelectedVrf) {
-  constexpr VrfId kTenantVrf{7};
   rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
     auto& tenantVrf = rib_->createVrf(kTenantVrf);
     tenantVrf.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
@@ -10378,7 +10369,6 @@ int64_t timeseriesCount(const std::string& name);
 } // namespace
 
 TEST_F(RibNexthopTrackingFixture, ControllerVtepDoesNotGateDefaultFibSync) {
-  constexpr VrfId kTenantVrf{7};
   const folly::IPAddress vtep("2001:db8:200::1");
   TControllerVxlanRoute route;
   route.prefix() =

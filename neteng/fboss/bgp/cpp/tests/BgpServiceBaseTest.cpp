@@ -76,6 +76,8 @@
 #include "neteng/fboss/bgp/cpp/watchdog/Watchdog.h"
 #include "neteng/fboss/bgp/if/gen-cpp2/bgp_thrift_types.h"
 
+DECLARE_bool(enable_quarantine_vrf);
+
 using namespace ::testing;
 using namespace facebook::neteng::fboss::bgp_attr;
 using namespace facebook::neteng::fboss::bgp::thrift;
@@ -952,6 +954,44 @@ TEST_F(BgpDeleteVrfRpcTest, CancelledRequestStillDeletesTheRibContext) {
       folly::coro::co_withCancellation(
           cancellation.getToken(), service_->co_deleteVrf(kCreationVrfId)));
   EXPECT_EQ(nullptr, getContexts(kCreationVrfId).rib);
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+class BgpQuarantineVrfRpcTest : public BgpCreateVrfRpcTest {
+ public:
+  void SetUp() override {
+    FLAGS_enable_quarantine_vrf = true;
+    BgpCreateVrfRpcTest::SetUp();
+  }
+
+ private:
+  gflags::FlagSaver flagSaver_;
+};
+
+TEST_F(
+    BgpQuarantineVrfRpcTest,
+    StartupContextKeepsReservedLifecycleProtection) {
+  const auto quarantine = getContexts(fboss::kQuarantineVrfId);
+  ASSERT_NE(nullptr, quarantine.rib);
+  EXPECT_EQ(nullptr, quarantine.peer);
+  for (const auto id : {fboss::kDefaultVrf, fboss::kQuarantineVrfId}) {
+    const auto before = getContexts(id);
+    EXPECT_THROW(client_->sync_createVrf(id), thrift::BgpBaseError);
+    EXPECT_THROW(client_->sync_deleteVrf(id), thrift::BgpBaseError);
+    EXPECT_EQ(before.rib, getContexts(id).rib);
+    EXPECT_EQ(before.peer, getContexts(id).peer);
+  }
+  EXPECT_EQ(0, service_->numRequestsInExecution());
+}
+
+TEST_F(BgpCreateVrfRpcTest, StartupLeavesQuarantineDisabledByDefault) {
+  EXPECT_FALSE(FLAGS_enable_quarantine_vrf);
+  EXPECT_EQ(nullptr, getContexts(fboss::kQuarantineVrfId).rib);
+  EXPECT_THROW(
+      client_->sync_createVrf(fboss::kQuarantineVrfId), thrift::BgpBaseError);
+  EXPECT_THROW(
+      client_->sync_deleteVrf(fboss::kQuarantineVrfId), thrift::BgpBaseError);
+  EXPECT_NE(nullptr, getContexts(fboss::kDefaultVrf).rib);
   EXPECT_EQ(0, service_->numRequestsInExecution());
 }
 

@@ -268,6 +268,8 @@
 #include "neteng/fboss/bgp/cpp/tests/Utils.h"
 #include "neteng/fboss/bgp/if/gen-cpp2/bgp_thrift_types.h"
 
+DECLARE_bool(enable_quarantine_vrf);
+
 using namespace facebook::bgp;
 using namespace facebook::neteng::fboss::bgp_attr;
 using namespace facebook::nettools::bgplib;
@@ -357,6 +359,28 @@ TEST_F(RibFixture, RibOutMessageCarriesDefaultVrfId) {
   msg = folly::coro::blockingWait(ribOutQ_.pop());
   EXPECT_EQ(fboss::kDefaultVrf, msg.vrfId);
   ASSERT_TRUE(std::holds_alternative<RibOutWithdrawal>(msg.payload));
+}
+
+TEST_F(RibFixture, QuarantineContextStartupDisabled) {
+  FLAGS_enable_quarantine_vrf = false;
+  auto rib = createMockRib();
+  EXPECT_EQ(nullptr, rib->findVrf(fboss::kQuarantineVrfId));
+  ASSERT_NE(nullptr, rib->findVrf(fboss::kDefaultVrf));
+  EXPECT_FALSE(rib->findVrf(fboss::kDefaultVrf)->ribEoRReceived());
+}
+
+TEST_F(RibFixture, QuarantineContextStartupEnabled) {
+  FLAGS_enable_quarantine_vrf = true;
+  auto rib = createMockRib();
+  auto* quarantine = rib->findVrf(fboss::kQuarantineVrfId);
+  ASSERT_NE(nullptr, quarantine);
+  EXPECT_TRUE(quarantine->ribEntries().empty());
+  EXPECT_TRUE(quarantine->localRoutes().empty());
+  EXPECT_FALSE(quarantine->ribEoRReceived());
+  EXPECT_FALSE(quarantine->pendingInitialPathComputation());
+  EXPECT_EQ(quarantine, &rib->createVrf(fboss::kQuarantineVrfId));
+  ASSERT_NE(nullptr, rib->findVrf(fboss::kDefaultVrf));
+  EXPECT_FALSE(rib->findVrf(fboss::kDefaultVrf)->ribEoRReceived());
 }
 
 TEST_F(RibFixture, AddDeleteRoutesInVrf) {

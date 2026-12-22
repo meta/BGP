@@ -38,6 +38,11 @@
 #include "neteng/fboss/bgp/if/gen-cpp2/bgp_thrift_types.h"
 
 DEFINE_bool(
+    enable_quarantine_vrf,
+    false,
+    "Create the reserved route-only quarantine RIB context on DC");
+
+DEFINE_bool(
     publish_multipaths_to_fsdb,
     false,
     "When publishing the canonical RIB to FSDB, export the full ECMP multipath "
@@ -498,6 +503,9 @@ RibDC::RibDC(
           fibAgentPort,
           fibAgentRecvTimeout) {
   fsdbSyncer_ = fsdbSyncer;
+  if (FLAGS_enable_quarantine_vrf) {
+    createVrf(fboss::kQuarantineVrfId);
+  }
 
   /*
    * Wire RIB-IN-learned nexthops to the FIB watcher for FSDB tracking. Done in

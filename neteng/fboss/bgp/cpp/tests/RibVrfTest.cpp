@@ -31,16 +31,19 @@
 #include <gtest/gtest.h>
 
 /*
- * Lets the tests call the protected RibBase::cancelAndJoinTasks() and
- * processRibInInitialPathComputation().
+ * Lets the tests reach protected and private RibBase members, such as
+ * cancelAndJoinTasks(), pendingFibBatchVrfs_ and nexthopInfoMap_.
  */
-#define RibBase_TEST_FRIENDS                             \
-  friend class RibVrfNexthopTest;                        \
-  FRIEND_TEST(                                           \
-      VrfProgrammingRequestsTest,                        \
-      CancelAndJoinTasksStopsEveryVrfOnEventBaseThread); \
-  FRIEND_TEST(                                           \
-      VrfProgrammingRequestsTest, StoppedVrfIgnoresInitialPathComputation);
+#define RibBase_TEST_FRIENDS                                                \
+  friend class RibVrfNexthopTest;                                           \
+  FRIEND_TEST(                                                              \
+      VrfProgrammingRequestsTest,                                           \
+      CancelAndJoinTasksStopsEveryVrfOnEventBaseThread);                    \
+  FRIEND_TEST(                                                              \
+      VrfProgrammingRequestsTest, StoppedVrfIgnoresInitialPathComputation); \
+  FRIEND_TEST(                                                              \
+      VrfProgrammingRequestsTest, NhVrfPendingFibBatchTracksLifecycle);     \
+  FRIEND_TEST(VrfProgrammingRequestsTest, NhVrfBulkCleanupWaitsForAllBatches);
 
 #include "neteng/fboss/bgp/cpp/common/Consts.h"
 #include "neteng/fboss/bgp/cpp/lib/BgpStructs.h"
@@ -143,6 +146,62 @@ INSTANTIATE_TEST_SUITE_P(
     DefaultVrfConvergence,
     RibVrfNexthopTest,
     ::testing::Bool());
+
+TEST_F(VrfProgrammingRequestsTest, NhVrfPendingFibBatchTracksLifecycle) {
+  const auto prefix = folly::IPAddress::createNetwork("10.1.0.0/24");
+  auto& first = owner_.createVrf(1);
+  auto& second = owner_.createVrf(2);
+  auto& entry = first.ribEntries().try_emplace(prefix, prefix).first->second;
+  auto& other = second.ribEntries().try_emplace(prefix, prefix).first->second;
+  const NexthopKey key{
+      .ip = folly::IPAddress("10.0.0.2"), .nextHopVrfId = fboss::kDefaultVrf};
+  owner_.nexthopCache_ = std::make_shared<NexthopCache>();
+  owner_.nexthopCache_->registerAndGetNexthopStatus(key);
+  owner_.nexthopInfoMap_.try_emplace(key.ip, NexthopStatus(key, true, 1));
+  RibStats::incrNexthopInfoCount();
+  first.addToFibBatch(entry);
+  first.addToFibBatch(entry);
+  second.addToFibBatch(other);
+  EXPECT_EQ(2, owner_.pendingFibBatchVrfs_.size());
+  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key.ip));
+
+  first.clearFibBatch();
+  EXPECT_EQ(1, owner_.pendingFibBatchVrfs_.size());
+  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key.ip));
+  second.clear();
+  EXPECT_TRUE(owner_.pendingFibBatchVrfs_.empty());
+  EXPECT_TRUE(owner_.checkAndDeleteNexthopInfo(key.ip));
+
+  auto& replacement =
+      first.ribEntries().try_emplace(prefix, prefix).first->second;
+  first.addToFibBatch(replacement);
+  first.remove(replacement);
+  EXPECT_TRUE(owner_.pendingFibBatchVrfs_.empty());
+
+  auto& last = first.ribEntries().try_emplace(prefix, prefix).first->second;
+  first.addToFibBatch(last);
+  first.stop();
+  EXPECT_TRUE(owner_.pendingFibBatchVrfs_.empty());
+}
+
+TEST_F(VrfProgrammingRequestsTest, NhVrfBulkCleanupWaitsForAllBatches) {
+  auto& vrf = owner_.createVrf(1);
+  const auto prefix = folly::IPAddress::createNetwork("10.1.0.0/24");
+  auto& entry = vrf.ribEntries().try_emplace(prefix, prefix).first->second;
+  const NexthopKey key{
+      .ip = folly::IPAddress("10.0.0.2"), .nextHopVrfId = fboss::kDefaultVrf};
+  owner_.nexthopCache_ = std::make_shared<NexthopCache>();
+  owner_.nexthopCache_->registerAndGetNexthopStatus(key);
+  owner_.nexthopInfoMap_.try_emplace(key.ip, NexthopStatus(key, true, 1));
+  RibStats::incrNexthopInfoCount();
+  vrf.addToFibBatch(entry);
+
+  owner_.deleteUnusedNexthopInfos();
+  EXPECT_TRUE(owner_.nexthopInfoMap_.contains(key.ip));
+  vrf.clearFibBatch();
+  owner_.deleteUnusedNexthopInfos();
+  EXPECT_FALSE(owner_.nexthopInfoMap_.contains(key.ip));
+}
 
 CO_TEST_F(VrfProgrammingRequestsTest, PopsVrfsInPushOrder) {
   RibVrf::VrfProgrammingRequests requests;

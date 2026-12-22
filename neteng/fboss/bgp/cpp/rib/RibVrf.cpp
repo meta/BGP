@@ -47,9 +47,23 @@ RibVrf::RibVrf(VrfId vrfId, RibBase& owner)
       [this]() noexcept { owner_.onNexthopResolutionTimeout(vrfId_); });
 }
 
+RibVrf::~RibVrf() {
+  clearFibBatch();
+}
+
 void RibVrf::addToFibBatch(RibEntry& entry) noexcept {
   if (!entry.isOnFibBatchList()) {
     fibBatchList_.push_back(entry);
+    if (!pendingFibBatchHook_.is_linked()) {
+      owner_.pendingFibBatchVrfs_.push_back(*this);
+    }
+  }
+}
+
+void RibVrf::clearFibBatch() noexcept {
+  fibBatchList_.clear();
+  if (pendingFibBatchHook_.is_linked()) {
+    pendingFibBatchHook_.unlink();
   }
 }
 
@@ -74,6 +88,7 @@ void RibVrf::clear() {
       "[Exit] Clearing ribEntries_ for VRF {} ({} entries)...",
       vrfId_,
       ribEntries_.size());
+  clearFibBatch();
   ribEntries_.clear();
   fibNexthopSets_.clear();
   ribCounters_.reset();
@@ -82,6 +97,12 @@ void RibVrf::clear() {
 }
 
 void RibVrf::remove(RibEntry& entry) {
+  if (entry.isOnFibBatchList()) {
+    entry.fibBatchListHook_.unlink();
+    if (fibBatchList_.empty()) {
+      pendingFibBatchHook_.unlink();
+    }
+  }
   eraseFibOut(entry);
   // The callback runs only if the entry is erased, before it is destroyed.
   ribEntries_.eraseInto(
@@ -396,7 +417,7 @@ size_t RibVrf::populateFibBatch(Fib* FOLLY_NONNULL fib) {
     }
   } // ScopedProfile for fibProgramming_batch
 
-  fibBatchList_.clear();
+  clearFibBatch();
   return toFibTotal;
 }
 

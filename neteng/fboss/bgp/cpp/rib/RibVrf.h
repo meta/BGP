@@ -53,7 +53,7 @@ class RibVrf final {
   RibVrf(RibVrf&&) = delete;
   RibVrf& operator=(RibVrf&&) = delete;
 
-  ~RibVrf() = default;
+  ~RibVrf();
 
   VrfId vrfId() const {
     return vrfId_;
@@ -79,10 +79,6 @@ class RibVrf final {
     return ribEntries_;
   }
 
-  folly::IntrusiveList<RibEntry, &RibEntry::fibBatchListHook_>&
-  fibBatchList() noexcept {
-    return fibBatchList_;
-  }
   const folly::IntrusiveList<RibEntry, &RibEntry::fibBatchListHook_>&
   fibBatchList() const noexcept {
     return fibBatchList_;
@@ -90,6 +86,7 @@ class RibVrf final {
 
   // Adds the entry to fibBatchList_ unless it is already on it.
   void addToFibBatch(RibEntry& entry) noexcept;
+  void clearFibBatch() noexcept;
 
   /*
    * Adds a FIB update for every entry on fibBatchList_ to the FIB batch,
@@ -259,6 +256,10 @@ class RibVrf final {
   }
 
  private:
+  friend class RibBase;
+
+  folly::IntrusiveListHook pendingFibBatchHook_;
+
   /*
    * Removes the entry when a withdrawal leaves it with no paths and no FIB-out
    * state, i.e. it was never programmed.

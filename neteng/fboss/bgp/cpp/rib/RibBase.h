@@ -1246,8 +1246,8 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * NexthopInfo will be deleted from nexthopCache ONLY if the nexthop is
    * unreachable.
    *
-   * While fibBatchList_ is not empty, the NexthopInfo is kept. The FIB loop
-   * deletes it after it takes the batch.
+   * While any VRF's fibBatchList_ is not empty, the NexthopInfo is kept. The
+   * FIB loop deletes it after it takes the batch.
    *
    * @param nexthop The nexthop IP address to check for deletion
    * @return True if the NexthopInfo was deleted, false otherwise
@@ -1428,6 +1428,10 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
   const bool enableRibAllocatedPathId_{false};
 
  private:
+  /* VRFs whose fibBatchList_ is nonempty; maintained on the RIB event base. */
+  folly::IntrusiveList<RibVrf, &RibVrf::pendingFibBatchHook_>
+      pendingFibBatchVrfs_;
+
   // Routing tables owned by this RIB, keyed by VRF ID.
   folly::F14NodeMap<VrfId, std::unique_ptr<RibVrf>> ribVrfs_;
 

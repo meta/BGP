@@ -353,7 +353,7 @@ RibBase::~RibBase() {
   }
   // reset the batch list
   for (auto& [_, ribVrf] : ribVrfs_) {
-    ribVrf->fibBatchList().clear();
+    ribVrf->clearFibBatch();
   }
 }
 
@@ -1874,7 +1874,7 @@ void RibBase::prepareFibProgramming(VrfId vrfId, bool fullSync) noexcept {
    */
   auto& fibBatchList = vrf->fibBatchList();
   if (fullSync) {
-    fibBatchList.clear();
+    vrf->clearFibBatch();
     XLOGF(
         DBG4,
         "Start full sync best path selection for {} ribEntries",
@@ -4075,15 +4075,12 @@ bool RibBase::checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop) {
     return false;
   }
   /*
-   * A RibEntry in fibBatchList_ can still name this nexthop, and the FIB reads
-   * its NexthopInfo when the FIB loop builds the request. The NexthopInfo stays
-   * registered and in nexthopInfoMap_, with no RouteInfo. The FIB loop deletes
-   * it after it takes the batch.
-   *
-   * TODO_NH_VRF: Check every VRF's fibBatchList_ once nexthops are tracked per
-   * VRF.
+   * A RibEntry in the fibBatchList_ of any VRF can still name this nexthop,
+   * and the FIB reads its NexthopInfo when the FIB loop builds the request.
+   * The NexthopInfo stays registered and in nexthopInfoMap_, with no
+   * RouteInfo. The FIB loop deletes it after it takes the batch.
    */
-  if (!defaultVrf_.fibBatchList().empty()) {
+  if (!pendingFibBatchVrfs_.empty()) {
     return false;
   }
   deleteNexthopInfo(it);
@@ -4123,11 +4120,7 @@ RibBase::NexthopInfoMap::iterator RibBase::deleteNexthopInfo(
 }
 
 void RibBase::deleteUnusedNexthopInfos() {
-  /*
-   * TODO_NH_VRF: Check every VRF's fibBatchList_ once nexthops are tracked per
-   * VRF.
-   */
-  if (!defaultVrf_.fibBatchList().empty()) {
+  if (!pendingFibBatchVrfs_.empty()) {
     return;
   }
   for (auto it = nexthopInfoMap_.begin(); it != nexthopInfoMap_.end();) {

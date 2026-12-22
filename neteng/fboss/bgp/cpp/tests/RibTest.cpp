@@ -3825,13 +3825,13 @@ TEST_F(RibFixture, HandleDeletedUnicastRouteKeepsEntryOnFibBatchList) {
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     rib_->defaultVrf_.ribEntries().emplace(kV4Prefix1, RibEntry(kV4Prefix1));
     auto& entry = rib_->defaultVrf_.ribEntries().at(kV4Prefix1);
-    rib_->defaultVrf_.fibBatchList().push_back(entry);
+    rib_->defaultVrf_.addToFibBatch(entry);
 
     EXPECT_TRUE(
         rib_->handleDeletedUnicastRoute(rib_->defaultVrf_, entry, nullptr));
     EXPECT_TRUE(rib_->defaultVrf_.ribEntries().contains(kV4Prefix1));
 
-    rib_->defaultVrf_.fibBatchList().clear();
+    rib_->defaultVrf_.clearFibBatch();
   });
 }
 

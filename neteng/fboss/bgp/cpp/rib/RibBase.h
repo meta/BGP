@@ -238,11 +238,10 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * Set the callback invoked (on the RIB thread) with nexthops newly learned
    * from RIB-IN, so they can be registered for FSDB tracking. Wired in Main.cpp
    * to NeighborWatcher::requestNexthopSubscribe when nexthop tracking is
-   * enabled. Current RIBs use default-VRF IGP resolution. When unset, no
-   * tracking is performed.
+   * enabled. An unset callback disables RIB-IN-driven FSDB subscriptions.
    */
   void setNexthopSubscribeRequester(
-      std::function<void(std::vector<folly::IPAddress>)> requester) {
+      std::function<void(std::vector<NexthopKey>)> requester) {
     nexthopSubscribeRequester_ = std::move(requester);
   }
 
@@ -1407,10 +1406,10 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * to subscribe them in FSDB. requestedNexthops_ de-dupes so each nexthop is
    * requested at most once.
    */
-  std::function<void(std::vector<folly::IPAddress>)> nexthopSubscribeRequester_{
+  std::function<void(std::vector<NexthopKey>)> nexthopSubscribeRequester_{
       nullptr};
-  folly::F14FastSet<folly::IPAddress> requestedNexthops_;
-  std::vector<folly::IPAddress> pendingNexthopSubscriptions_;
+  folly::F14FastSet<NexthopKey, NexthopKey::Hash> requestedNexthops_;
+  std::vector<NexthopKey> pendingNexthopSubscriptions_;
 
   // Flush accumulated newly-learned nexthops to nexthopSubscribeRequester_.
   void maybeFlushNexthopSubscriptions() noexcept;

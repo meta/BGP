@@ -10705,10 +10705,10 @@ TEST_F(
    * All access to `requested` happens on the rib evb thread (the requester is
    * invoked there, and we read it there too), so no lock is needed.
    */
-  std::vector<folly::IPAddress> requested;
+  std::vector<NexthopKey> requested;
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     rib_->setNexthopSubscribeRequester(
-        [&requested](std::vector<folly::IPAddress> nexthops) {
+        [&requested](std::vector<NexthopKey> nexthops) {
           requested.insert(requested.end(), nexthops.begin(), nexthops.end());
         });
   });
@@ -10733,15 +10733,15 @@ TEST_F(
     return n;
   };
   auto requestedAt = [&](size_t i) {
-    folly::IPAddress ip;
-    rib_->evb_.runInEventBaseThreadAndWait([&]() { ip = requested.at(i); });
-    return ip;
+    NexthopKey key;
+    rib_->evb_.runInEventBaseThreadAndWait([&]() { key = requested.at(i); });
+    return key;
   };
 
   // First announcement: kPeerAddr1 is requested once.
   announce("1::/64", kPeerAddr1);
   ASSERT_EQ(requestedCount(), 1);
-  EXPECT_EQ(requestedAt(0), kPeerAddr1);
+  EXPECT_EQ(requestedAt(0), NexthopKey{kPeerAddr1});
 
   // Different prefix, same nexthop: de-duped, no new request.
   announce("2::/64", kPeerAddr1);
@@ -10750,7 +10750,7 @@ TEST_F(
   // New nexthop: requested.
   announce("3::/64", kPeerAddr2);
   ASSERT_EQ(requestedCount(), 2);
-  EXPECT_EQ(requestedAt(1), kPeerAddr2);
+  EXPECT_EQ(requestedAt(1), NexthopKey{kPeerAddr2});
 
   // Unspecified nexthop (e.g. locally-originated/aggregate routes) is skipped.
   announce("4::/64", folly::IPAddress("::"));

@@ -149,12 +149,7 @@ class E2ENexthopVrfTest
           "v4", "198.19.0.0", 24, kPeerAddr5, kNextHopV4_5.str()));
       rib_->getEventBase().runInEventBaseThreadAndWait([this] {
         rib_->setNexthopSubscribeRequester(
-            [this](const std::vector<folly::IPAddress>& ips) {
-              std::vector<NexthopKey> keys;
-              keys.reserve(ips.size());
-              for (const auto& ip : ips) {
-                keys.push_back(NexthopKey{.ip = ip});
-              }
+            [this](std::vector<NexthopKey> keys) {
               watcher_->requestNexthopSubscribe(std::move(keys));
             });
       });

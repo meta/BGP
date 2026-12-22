@@ -3980,8 +3980,8 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
    * nexthopCache will always return a NexthopStatus, creating a new one with
    * default values if needed
    */
-  auto nextHopStatus = nexthopCache_->registerAndGetNexthopStatus(
-      NexthopKey{.ip = nexthop, .nextHopVrfId = fboss::kDefaultVrf});
+  const NexthopKey key{.ip = nexthop, .nextHopVrfId = fboss::kDefaultVrf};
+  auto nextHopStatus = nexthopCache_->registerAndGetNexthopStatus(key);
   const bool isReachable = nextHopStatus.isReachable();
   const auto igpCost = nextHopStatus.getIgpCost();
   const std::optional<bool> isConnected = nextHopStatus.isConnected();
@@ -4031,8 +4031,8 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
      * Only when RIB-IN-driven tracking is enabled (DC). On EBB the requester
      * is unset, so the checks below are skipped entirely.
      */
-    if (requestedNexthops_.insert(nexthop).second) {
-      pendingNexthopSubscriptions_.push_back(nexthop);
+    if (requestedNexthops_.insert(key).second) {
+      pendingNexthopSubscriptions_.push_back(key);
     }
   }
 

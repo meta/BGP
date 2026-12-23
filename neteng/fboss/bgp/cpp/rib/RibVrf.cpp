@@ -142,7 +142,8 @@ RibVrf::AggregateRoutes RibVrf::processSingleRibInUpdate(
       return {};
     }
     // add prefix to ribEntries_
-    kv = ribEntries.emplace(std::make_pair(prefix, RibEntry(prefix))).first;
+    kv = ribEntries.emplace(std::make_pair(prefix, RibEntry(prefix, vrfId_)))
+             .first;
     ribCounters_.onPrefixAdded(prefix.first.isV4(), prefix.second);
   }
   auto& entry = kv->second;

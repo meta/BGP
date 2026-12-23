@@ -95,7 +95,7 @@ class RibDcNexthopTestBase : public ::testing::Test {
 
     for (auto* vrf : {&defaultVrf, &otherVrf, &pendingVrf, &unaffectedVrf}) {
       EXPECT_EQ(
-          defaultVrfConverged && vrf->ribEoRReceived(),
+          defaultVrfConverged && vrf->ribEoRReceived() && vrf != &unaffectedVrf,
           vrf->fibBatchTimer()->isScheduled());
     }
     for (auto* vrf : {&defaultVrf, &otherVrf, &pendingVrf}) {

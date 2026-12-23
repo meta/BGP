@@ -43,7 +43,14 @@ class RibEntry {
  public:
   using UnlinkRouteInfoFn = folly::FunctionRef<bool(RouteInfo&)>;
 
-  explicit RibEntry(const folly::CIDRNetwork& prefix) : prefix_(prefix) {}
+  explicit RibEntry(
+      const folly::CIDRNetwork& prefix,
+      VrfId vrfId = fboss::kDefaultVrf)
+      : prefix_(prefix), vrfId_(vrfId) {}
+
+  VrfId vrfId() const {
+    return vrfId_;
+  }
 
   /*
    * [Accessor Methods]
@@ -468,6 +475,11 @@ class RibEntry {
    * 8 if placed elsewhere) -- same rationale as the partial-drain fields below.
    */
   uint32_t inactivePathCount_{0};
+  /*
+   * The route VRF that owns this entry. It fills the 4-byte hole after
+   * inactivePathCount_, so sizeof(RibEntry) does not grow.
+   */
+  const VrfId vrfId_;
 
   // Multipath nexthop and associated weights
   std::shared_ptr<const WeightedNexthopMap> weightedNexthops_;

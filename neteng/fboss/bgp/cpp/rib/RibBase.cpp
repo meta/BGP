@@ -1235,7 +1235,8 @@ void RibBase::processRibInNexthopUpdate(
         fboss::kDefaultVrf);
     return;
   }
-  bool needPathSelection = false;
+  folly::F14FastSet<VrfId> affectedVrfs;
+  std::optional<VrfId> lastVrf;
   // Changed nexthop(s) recorded for the trigger log at the end of this method.
   std::vector<std::string> triggeringNexthops;
 
@@ -1338,9 +1339,8 @@ void RibBase::processRibInNexthopUpdate(
        * reselectVrfsConvergedBeforeDefaultVrf() reselects the routes of VRFs
        * that converged earlier.
        *
-       * After the default VRF converges, routes of every VRF are marked, but
-       * only converged VRFs arm their FIB timers below. A VRF that converges
-       * later reads the current status in its own initial full sync.
+       * Only converged VRFs arm FIB timers. A VRF still waiting for EoR reads
+       * the current status in its initial full sync.
        *
        * Only the default VRF is waited on. Its EoR timer bounds the wait. A
        * tenant VRF converges only when its controller snapshot arrives, so
@@ -1351,21 +1351,24 @@ void RibBase::processRibInNexthopUpdate(
         continue;
       }
 
-      triggeringNexthops.push_back(
-          fmt::format("{} (vrf={})", nexthopIp.str(), nexthop.nextHopVrfId));
-
-      for (auto routeInfoIt = it->second.begin();
-           routeInfoIt != it->second.end();
-           routeInfoIt++) {
-        // Get the ribEntry directly from the RouteInfo
-        RibEntry& ribEntry = routeInfoIt->getRibEntry();
+      bool markedRoutes = false;
+      for (auto& routeInfo : it->second) {
+        auto& ribEntry = routeInfo.getRibEntry();
+        const auto vrfId = ribEntry.vrfId();
+        if (lastVrf != vrfId) {
+          lastVrf = vrfId;
+          affectedVrfs.insert(vrfId);
+        }
         if (isResolvabilityChanged) {
           ribEntry.requirePathSelectionForNexthopResolvabilityChange();
         } else {
           ribEntry.requirePathSelection();
         }
-        if (!needPathSelection) {
-          needPathSelection = true;
+        if (!markedRoutes) {
+          markedRoutes = true;
+          triggeringNexthops.push_back(
+              fmt::format(
+                  "{} (vrf={})", nexthopIp.str(), nexthop.nextHopVrfId));
         }
       }
     } else {
@@ -1383,17 +1386,17 @@ void RibBase::processRibInNexthopUpdate(
     }
   }
 
-  if (needPathSelection) {
+  if (!affectedVrfs.empty()) {
     /*
      * Schedule FIB programming timer which on expiry performs best-path
      * computation and Fib programming
      */
     XLOGF(
         DBG1,
-        "Nexthop update for [{}] marked routes for best-path computation; scheduling FIB timers for converged VRFs",
+        "Nexthop update for [{}] marked routes for best-path computation; scheduling FIB timers for affected converged VRFs",
         folly::join(", ", triggeringNexthops));
-    for (const auto& [_, ribVrf] : ribVrfs_) {
-      if (ribVrf->ribEoRReceived()) {
+    for (const auto vrfId : affectedVrfs) {
+      if (auto* ribVrf = findVrf(vrfId); ribVrf && ribVrf->ribEoRReceived()) {
         ribVrf->schedulePrepareFibProgrammingTimer();
       }
     }

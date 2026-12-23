@@ -342,6 +342,13 @@ class BgpServiceBase
           request) override;
 
   folly::coro::Task<std::unique_ptr<
+      facebook::neteng::fboss::bgp::thrift::TGetNexthopInfosResponse>>
+  co_getNexthopInfosInVrf(
+      std::unique_ptr<
+          facebook::neteng::fboss::bgp::thrift::TGetNexthopInfosRequest>
+          request) override;
+
+  folly::coro::Task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetOriginatedRoutesResponse>>
   co_getOriginatedRoutesInVrf(
       std::unique_ptr<

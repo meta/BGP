@@ -4142,6 +4142,8 @@ TNexthopInfo toTNexthopInfo(
     const NexthopInfo& nexthopInfo) {
   TNexthopInfo nexthopInfoThrift;
   nexthopInfoThrift.next_hop() = createTIpPrefix(nexthop);
+  nexthopInfoThrift.resolution_vrf_id() =
+      nexthopInfo.getNexthopKey().nextHopVrfId;
   nexthopInfoThrift.is_reachable() = nexthopInfo.isReachable();
   if (nexthopInfo.getIgpCost().has_value()) {
     nexthopInfoThrift.igp_cost() = nexthopInfo.getIgpCost().value();
@@ -4211,6 +4213,89 @@ std::vector<TNexthopInfo> RibBase::getNexthopInfos(
     }
   });
 
+  return result;
+}
+
+std::vector<TNexthopInfo> RibBase::getNexthopInfosInVrf(
+    std::optional<VrfId> vrfId,
+    const folly::F14FastSet<folly::IPAddress>& filter) {
+  DCHECK(evb_.isInEventBaseThread());
+  std::vector<TNexthopInfo> result;
+  auto selected = [&filter](const folly::IPAddress& ip) {
+    return filter.empty() || filter.contains(ip);
+  };
+
+  /*
+   * Without a route VRF, report the whole nexthop map. With only the default
+   * VRF, every route of a nexthop belongs to it, so the map is also the answer.
+   */
+  if (!vrfId || (*vrfId == fboss::kDefaultVrf && ribVrfs_.size() == 1)) {
+    for (const auto& [_, nexthopInfo] : nexthopInfoMap_) {
+      const auto& ip = nexthopInfo.getNextHop();
+      if (selected(ip)) {
+        result.push_back(toTNexthopInfo(ip, nexthopInfo));
+      }
+    }
+    return result;
+  }
+
+  const auto* vrf = findVrf(*vrfId);
+  DCHECK(vrf != nullptr);
+  if (!vrf) {
+    return result;
+  }
+
+  if (!filter.empty()) {
+    /*
+     * With addresses, walk only the path lists of the matching nexthops, so the
+     * cost does not depend on the VRF's size.
+     */
+    for (const auto& [nexthop, nexthopInfo] : nexthopInfoMap_) {
+      if (!filter.contains(nexthop.ip)) {
+        continue;
+      }
+      int64_t routeCount = 0;
+      for (const auto& route : nexthopInfo) {
+        if (route.getRibEntry().vrfId() == *vrfId) {
+          ++routeCount;
+        }
+      }
+      if (routeCount > 0) {
+        auto info = toTNexthopInfo(nexthop.ip, nexthopInfo);
+        info.route_count() = routeCount;
+        result.push_back(std::move(info));
+      }
+    }
+    return result;
+  }
+
+  /*
+   * Without addresses, walk this VRF's paths. Walking the path lists of every
+   * nexthop would also visit the paths of all other VRFs.
+   */
+  folly::F14FastMap<NexthopKey, int64_t, NexthopKey::Hash> routeCounts;
+  for (const auto& [_, entry] : vrf->ribEntries()) {
+    for (const auto& [__, peerPaths] : entry.routeInfos_) {
+      for (const auto& [___, route] : peerPaths) {
+        if (!route->isOnNextHopList()) {
+          continue;
+        }
+        ++routeCounts[NexthopKey{
+            .ip = route->attrs->getNexthop(),
+            .nextHopVrfId = fboss::kDefaultVrf}];
+      }
+    }
+  }
+  result.reserve(routeCounts.size());
+  for (const auto& [nexthop, routeCount] : routeCounts) {
+    const auto it = nexthopInfoMap_.find(nexthop);
+    if (it == nexthopInfoMap_.end()) {
+      continue;
+    }
+    auto info = toTNexthopInfo(nexthop.ip, it->second);
+    info.route_count() = routeCount;
+    result.push_back(std::move(info));
+  }
   return result;
 }
 

@@ -3013,6 +3013,11 @@ TEST_F(RibFixture, InVrfHandlersRejectNonExistentVrf) {
   };
 
   expectNonExistentVrf([&]() {
+    TGetNexthopInfosRequest request;
+    request.vrf_id() = kMissingVrf;
+    folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request));
+  });
+  expectNonExistentVrf([&]() {
     TGetRibEntriesRequest request;
     request.vrf_id() = kMissingVrf;
     request.afi() = TBgpAfi::AFI_IPV4;
@@ -12367,6 +12372,68 @@ TEST_F(RibNexthopTrackingFixture, GetNexthopInfoForNexthop) {
   auto nonExistentNexthop = folly::IPAddress("10.99.99.99");
   auto nexthopInfo3 = rib_->getNexthopInfoForNexthop(nonExistentNexthop);
   EXPECT_FALSE(nexthopInfo3.has_value());
+}
+
+TEST_F(RibNexthopTrackingFixture, GetNexthopInfosInVrf) {
+  RibStats::initCounters();
+  updateCacheAndNotifyRib({
+      NexthopStatus({.ip = kPeerAddr1}, true, 100),
+      NexthopStatus({.ip = kPeerAddr2}, true, 200),
+  });
+
+  const auto sharedPath = pathVia(kPeerAddr1);
+  const auto tenantPath = pathVia(kPeerAddr2);
+  rib_->getEventBase().runInEventBaseThreadAndWait([&]() {
+    rib_->createVrf(kTenantVrf);
+    rib_->addRoutesInVrf(
+        fboss::kDefaultVrf, {{sharedPath, {kV4Prefix1}}}, iBgpPeer_);
+    rib_->addRoutesInVrf(
+        kTenantVrf,
+        {{sharedPath, {kV4Prefix1, kV4Prefix2}}, {tenantPath, {kV4Prefix4}}},
+        iBgpPeer_);
+  });
+
+  auto client = makeServiceTestClient(*service_);
+  const auto routeCounts = [&](const TGetNexthopInfosRequest& request) {
+    std::map<folly::IPAddress, int64_t> counts;
+    const auto response =
+        folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request));
+    for (const auto& entry : *response.entries()) {
+      EXPECT_EQ(fboss::kDefaultVrf, entry.resolution_vrf_id().value_or(-1));
+      counts.emplace(
+          folly::IPAddress::fromBinary(
+              folly::ByteRange(
+                  folly::StringPiece(*entry.next_hop()->prefix_bin()))),
+          *entry.route_count());
+    }
+    return counts;
+  };
+  using Counts = std::map<folly::IPAddress, int64_t>;
+
+  // Without a route VRF, every nexthop with all of its paths.
+  TGetNexthopInfosRequest request;
+  EXPECT_EQ((Counts{{kPeerAddr1, 3}, {kPeerAddr2, 1}}), routeCounts(request));
+
+  request.vrf_id() = fboss::kDefaultVrf;
+  EXPECT_EQ((Counts{{kPeerAddr1, 1}}), routeCounts(request));
+
+  request.vrf_id() = kTenantVrf;
+  EXPECT_EQ((Counts{{kPeerAddr1, 2}, {kPeerAddr2, 1}}), routeCounts(request));
+
+  request.nexthops() = {kPeerAddr1.str()};
+  const auto response =
+      folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request));
+  ASSERT_EQ(1, response.entries()->size());
+  EXPECT_EQ(2, *response.entries()->front().route_count());
+  EXPECT_EQ(100, response.entries()->front().igp_cost().to_optional());
+
+  request.nexthops() = {"invalid"};
+  EXPECT_TRUE(routeCounts(request).empty());
+
+  request.vrf_id() = kTenantVrf + 1;
+  EXPECT_THROW(
+      folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request)),
+      TVrfError);
 }
 
 /**

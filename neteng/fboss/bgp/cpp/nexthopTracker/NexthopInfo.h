@@ -84,6 +84,10 @@ class NexthopInfo : public NexthopInfoBase {
     return status_.getNexthop();
   }
 
+  const NexthopKey& getNexthopKey() const {
+    return status_.getNexthopKey();
+  }
+
   bool isReachable() const override {
     return status_.isReachable();
   }

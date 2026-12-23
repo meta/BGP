@@ -28,6 +28,7 @@
 #include <folly/FBString.h>
 #include <folly/IPAddress.h>
 #include <folly/ScopeGuard.h>
+#include <folly/container/F14Set.h>
 #include <folly/coro/Invoke.h>
 #include <folly/logging/xlog.h>
 
@@ -3790,6 +3791,48 @@ BgpServiceBase::co_getFibNexthopDatabaseInVrf(
         }
         return rib_.getFibNexthopDatabase(vrfId);
       });
+  co_return response;
+}
+
+folly::coro::Task<std::unique_ptr<TGetNexthopInfosResponse>>
+BgpServiceBase::co_getNexthopInfosInVrf(
+    std::unique_ptr<TGetNexthopInfosRequest> request) {
+  auto log = LOG_THRIFT_CALL(DBG2);
+  constexpr auto kMethod = "getNexthopInfosInVrf";
+  const auto vrfId = request->vrf_id().to_optional();
+  if (vrfId && *vrfId < 0) {
+    throw makeNonExistentVrfError(kMethod, *vrfId);
+  }
+
+  folly::F14FastSet<folly::IPAddress> filter;
+  for (const auto& address : *request->nexthops()) {
+    if (folly::IPAddress::validate(address)) {
+      filter.emplace(address);
+    }
+  }
+
+  const bool filterRequested = !request->nexthops()->empty();
+  auto read = [this, filter = std::move(filter), filterRequested](
+                  std::optional<VrfId> id) {
+    return filterRequested && filter.empty()
+        ? std::vector<TNexthopInfo>{}
+        : rib_.getNexthopInfosInVrf(id, filter);
+  };
+  auto response = std::make_unique<TGetNexthopInfosResponse>();
+  if (vrfId) {
+    response->entries() = co_await co_readInRibVrf(
+        kMethod, *vrfId, [read = std::move(read)](VrfId id) mutable {
+          return read(id);
+        });
+  } else {
+    // No route VRF: read the whole nexthop map on the RIB event base.
+    response->entries() = co_await co_runVrfRead(
+        kMethod,
+        fboss::kDefaultVrf,
+        rib_.getEventBase(),
+        kRibThriftHandlerTimeout,
+        [read = std::move(read)]() mutable { return read(std::nullopt); });
+  }
   co_return response;
 }
 

@@ -454,6 +454,17 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    */
   std::vector<neteng::fboss::bgp::thrift::TNexthopInfo> getNexthopInfos(
       const std::vector<folly::IPAddress>& nexthops);
+  /*
+   * Without a route VRF, every nexthop in nexthopInfoMap_. With a route VRF,
+   * the nexthops used by that VRF's paths, with route_count set to the number
+   * of those paths. With addresses, this walks only the path lists of the
+   * matching nexthops; without them, it walks the VRF's paths. Must run on the
+   * RIB event base; a given route VRF must exist.
+   */
+  std::vector<neteng::fboss::bgp::thrift::TNexthopInfo> getNexthopInfosInVrf(
+      std::optional<VrfId> vrfId,
+      const folly::F14FastSet<folly::IPAddress>& filter);
+
   // Return one VRF's originated (local) routes; empty for an unknown VRF.
   std::vector<neteng::fboss::bgp::thrift::TOriginatedRoute> getOriginatedRoutes(
       VrfId vrfId = fboss::kDefaultVrf);

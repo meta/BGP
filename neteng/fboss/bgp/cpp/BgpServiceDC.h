@@ -151,6 +151,19 @@ class BgpServiceDC : public BgpServiceBase {
       std::vector<neteng::fboss::bgp::thrift::TPartiallyDrainedPrefix>>>
   co_getPartiallyDrainedPrefixes() override;
 
+  /*
+   * [Controller Routes] DC-only RPCs. Not declared in BgpServiceBase, so a
+   * non-DC binary (e.g. BB) returns Thrift's default "unimplemented" error.
+   */
+  folly::coro::Task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TControllerRouteState>>
+  co_getControllerRoutes(int32_t vrfId) override;
+
+  folly::coro::Task<void> co_applyControllerRouteDelta(
+      int32_t vrfId,
+      std::unique_ptr<neteng::fboss::bgp::thrift::TControllerRouteDelta> delta)
+      override;
+
   /**
    * [Local Route Injection] DC-only RPCs. Not declared in BgpServiceBase —
    * Thrift's default behavior applies if a client calls these on a non-DC
@@ -178,6 +191,9 @@ class BgpServiceDC : public BgpServiceBase {
 
  private:
   void publishDrainConfig(const Config& config) override;
+
+  std::optional<thrift::BgpBaseError> checkControllerRouteRequest(
+      int32_t vrfId) const;
 
   RibDC& ribDC_;
   std::shared_ptr<NeighborWatcher> neighborWatcher_;

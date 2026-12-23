@@ -208,17 +208,13 @@ bool BgpServiceBase::continueExecution(bool allowSuspend) noexcept {
   return true;
 }
 
-namespace {
-
-/* Error for a createVrf or deleteVrf request that is rejected before any step.
- */
-thrift::BgpBaseError requestRejectWrapper(int32_t vrfId, const char* reason) {
+thrift::BgpBaseError BgpServiceBase::requestRejectWrapper(
+    int32_t vrfId,
+    const char* reason) {
   thrift::BgpBaseError error;
   error.message() = fmt::format("VRF {} request rejected: {}", vrfId, reason);
   return error;
 }
-
-} // namespace
 
 std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfLifecycleRequest(
     int32_t vrfId) const {
@@ -239,18 +235,6 @@ std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfLifecycleRequest(
     return requestRejectWrapper(vrfId, "the BGP service is exiting");
   }
 
-  return std::nullopt;
-}
-
-std::optional<thrift::BgpBaseError> BgpServiceBase::checkControllerRouteRequest(
-    int32_t vrfId) const {
-  if (!fboss::isValidVxlanRouteVrfId(vrfId)) {
-    return requestRejectWrapper(
-        vrfId, "Controller routes require a quarantine or tenant VXLAN VRF");
-  }
-  if (exitInitiated_.load(std::memory_order_relaxed)) {
-    return requestRejectWrapper(vrfId, "the BGP service is exiting");
-  }
   return std::nullopt;
 }
 
@@ -318,56 +302,6 @@ folly::coro::Task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
    * here when BGP-in-VRF support is needed.
    */
   XLOGF(INFO, "Successfully deleted RibVrf context for VRF: {}", vrfId);
-}
-
-folly::coro::Task<std::unique_ptr<TControllerRouteState>>
-BgpServiceBase::co_getControllerRoutes(int32_t vrfId) {
-  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
-  if (!continueExecution(/*allowSuspend=*/true)) {
-    co_yield folly::coro::co_error(
-        requestRejectWrapper(vrfId, "request protection is active"));
-  }
-  SCOPE_EXIT {
-    decrRequestsInExecution();
-  };
-  if (auto rejection = checkControllerRouteRequest(vrfId)) {
-    co_yield folly::coro::co_error(std::move(*rejection));
-  }
-  co_return co_await folly::coro::co_withExecutor(
-      &rib_.getEventBase(),
-      folly::coro::co_invoke(
-          [this, vrfId]()
-              -> folly::coro::Task<std::unique_ptr<TControllerRouteState>> {
-            co_return std::make_unique<TControllerRouteState>(
-                rib_.getControllerRoutes(vrfId));
-          }));
-}
-
-folly::coro::Task<void> BgpServiceBase::co_applyControllerRouteDelta(
-    int32_t vrfId,
-    std::unique_ptr<TControllerRouteDelta> delta) {
-  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
-  if (!continueExecution(/*allowSuspend=*/true)) {
-    co_yield folly::coro::co_error(
-        requestRejectWrapper(vrfId, "request protection is active"));
-  }
-  SCOPE_EXIT {
-    decrRequestsInExecution();
-  };
-  if (auto rejection = checkControllerRouteRequest(vrfId)) {
-    co_yield folly::coro::co_error(std::move(*rejection));
-  }
-  if (!delta) {
-    co_yield folly::coro::co_error(
-        requestRejectWrapper(vrfId, "missing Controller route delta"));
-  }
-  co_await folly::coro::co_withExecutor(
-      &rib_.getEventBase(),
-      folly::coro::co_invoke(
-          [this, vrfId, delta = std::move(delta)]() -> folly::coro::Task<void> {
-            rib_.applyControllerRouteDelta(vrfId, *delta);
-            co_return;
-          }));
 }
 
 // fboss config bgp (display running config)

@@ -18,6 +18,7 @@
 #include <fboss/lib/LogThriftCall.h>
 #include <folly/ExceptionString.h>
 #include <folly/ScopeGuard.h>
+#include <folly/coro/Invoke.h>
 #include <folly/futures/Future.h>
 #include <folly/logging/xlog.h>
 #include <neteng/fboss/bgp/cpp/BgpServiceDC.h>
@@ -27,6 +28,7 @@
 #include <neteng/fboss/bgp/cpp/rib/RibFileUtils.h>
 #include <neteng/fboss/bgp/cpp/stats/StatsDC.h>
 #include <neteng/fboss/bgp/if/gen-cpp2/bgp_thrift_types.h>
+#include "fboss/agent/Constants.h"
 #include "neteng/fboss/bgp/cpp/common/Consts.h"
 #include "neteng/fboss/bgp/cpp/common/EvbUtils.h"
 
@@ -805,6 +807,68 @@ BgpServiceDC::co_getPartiallyDrainedPrefixes() {
         result.exception().what());
   }
   co_return std::make_unique<std::vector<TPartiallyDrainedPrefix>>();
+}
+
+std::optional<thrift::BgpBaseError> BgpServiceDC::checkControllerRouteRequest(
+    int32_t vrfId) const {
+  if (!fboss::isValidVxlanRouteVrfId(vrfId)) {
+    return requestRejectWrapper(
+        vrfId, "Controller routes require a quarantine or tenant VXLAN VRF");
+  }
+  if (exitInitiated_.load(std::memory_order_relaxed)) {
+    return requestRejectWrapper(vrfId, "the BGP service is exiting");
+  }
+  return std::nullopt;
+}
+
+folly::coro::Task<std::unique_ptr<TControllerRouteState>>
+BgpServiceDC::co_getControllerRoutes(int32_t vrfId) {
+  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "request protection is active"));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+  if (auto rejection = checkControllerRouteRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
+  }
+  co_return co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke(
+          [this, vrfId]()
+              -> folly::coro::Task<std::unique_ptr<TControllerRouteState>> {
+            co_return std::make_unique<TControllerRouteState>(
+                ribDC_.getControllerRoutes(vrfId));
+          }));
+}
+
+folly::coro::Task<void> BgpServiceDC::co_applyControllerRouteDelta(
+    int32_t vrfId,
+    std::unique_ptr<TControllerRouteDelta> delta) {
+  auto log = LOG_THRIFT_CALL(DBG2, vrfId);
+  if (!continueExecution(/*allowSuspend=*/true)) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "request protection is active"));
+  }
+  SCOPE_EXIT {
+    decrRequestsInExecution();
+  };
+  if (auto rejection = checkControllerRouteRequest(vrfId)) {
+    co_yield folly::coro::co_error(std::move(*rejection));
+  }
+  if (!delta) {
+    co_yield folly::coro::co_error(
+        requestRejectWrapper(vrfId, "missing Controller route delta"));
+  }
+  co_await folly::coro::co_withExecutor(
+      &rib_.getEventBase(),
+      folly::coro::co_invoke(
+          [this, vrfId, delta = std::move(delta)]() -> folly::coro::Task<void> {
+            ribDC_.applyControllerRouteDelta(vrfId, *delta);
+            co_return;
+          }));
 }
 
 void BgpServiceDC::addNetwork(

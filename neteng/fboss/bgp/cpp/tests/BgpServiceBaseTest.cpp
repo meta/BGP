@@ -704,6 +704,10 @@ class BgpCreateVrfRpcTest : public BgpServiceBaseTestFixture {
  public:
   void SetUp() override {
     BgpServiceBaseTestFixture::SetUp();
+    if (usesDcService()) {
+      service_ = std::make_unique<BgpServiceDC>(
+          *peerManager_, configManager_, *rib_, nullptr, *watchdog_, false);
+    }
     ribThread_ = std::thread([this] { rib_->getEventBase().loopForever(); });
     bool setupComplete = false;
     SCOPE_EXIT {
@@ -730,6 +734,11 @@ class BgpCreateVrfRpcTest : public BgpServiceBaseTestFixture {
 
  protected:
   static constexpr int32_t kCreationVrfId = 42;
+
+  // Controller route RPCs are DC-only, so their fixtures serve BgpServiceDC.
+  virtual bool usesDcService() const {
+    return false;
+  }
 
   struct Contexts {
     RibVrf* rib{nullptr};
@@ -997,6 +1006,10 @@ TEST_F(BgpCreateVrfRpcTest, StartupLeavesQuarantineDisabledByDefault) {
 
 class BgpControllerRouteRpcTest : public BgpCreateVrfRpcTest {
  protected:
+  bool usesDcService() const override {
+    return true;
+  }
+
   static TControllerRouteDelta makeDelta() {
     TControllerRouteDelta delta;
     delta.version() = 1;
@@ -1009,7 +1022,27 @@ class BgpControllerRouteRpcTest : public BgpCreateVrfRpcTest {
   }
 };
 
-TEST_F(BgpQuarantineVrfRpcTest, ControllerRouteRpcsPreserveOtherVrfs) {
+class BgpQuarantineControllerRouteRpcTest : public BgpQuarantineVrfRpcTest {
+ protected:
+  bool usesDcService() const override {
+    return true;
+  }
+};
+
+TEST_F(BgpCreateVrfRpcTest, BaseServiceDoesNotImplementControllerRoutes) {
+  TControllerRouteState state;
+  EXPECT_THROW(
+      client_->sync_getControllerRoutes(state, kCreationVrfId),
+      apache::thrift::TApplicationException);
+  EXPECT_THROW(
+      client_->sync_applyControllerRouteDelta(
+          kCreationVrfId, TControllerRouteDelta{}),
+      apache::thrift::TApplicationException);
+}
+
+TEST_F(
+    BgpQuarantineControllerRouteRpcTest,
+    ControllerRouteRpcsPreserveOtherVrfs) {
   rib_->getEventBase().runInEventBaseThreadAndWait([&] { rib_->createFib(); });
   SCOPE_EXIT {
     folly::coro::blockingWait(rib_->getRibAsyncScope().cancelAndJoinAsync());

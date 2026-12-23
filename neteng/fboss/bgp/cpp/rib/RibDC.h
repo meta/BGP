@@ -165,6 +165,44 @@ class RibDC : public RibBase {
   std::vector<neteng::fboss::bgp::thrift::TPartiallyDrainedPrefix>
   getPartiallyDrainedPrefixes(VrfId vrfId = fboss::kDefaultVrf) const override;
 
+  /*
+   * [Controller Routes] DC-only. BgpServiceDC reaches them through its RibDC&;
+   * RibBase and RibBB do not have them.
+   */
+  neteng::fboss::bgp::thrift::TControllerRouteState getControllerRoutes(
+      VrfId vrfId);
+
+  void applyControllerRouteDelta(
+      VrfId vrfId,
+      const neteng::fboss::bgp::thrift::TControllerRouteDelta& delta);
+
+  /*
+   * VRF route API, called on the RIB event base. Each source has its own
+   * pseudo-peer and uses the default path ID. A route follows the RIB-in path
+   * of a received route: best-path selection, then FIB programming
+   * and advertisement once the VRF has received its initial path computation.
+   * Each throws std::invalid_argument for a non-existent VRF, before changing
+   * any route.
+   */
+
+  /*
+   * Adds each prefix in @pathToPrefixesMap to @vrfId with the path it is
+   * listed under, replacing the attributes of a route that already exists.
+   * Throws std::invalid_argument if any path is null.
+   */
+  void addRoutesInVrf(
+      VrfId vrfId,
+      const folly::F14FastMap<
+          std::shared_ptr<const BgpPath>,
+          std::vector<folly::CIDRNetwork>>& pathToPrefixesMap,
+      const TinyPeerInfo& source = kV4LocalPeerInfo);
+
+  // Deletes each prefix in @prefixes from @vrfId; absent routes are skipped.
+  void deleteRoutesInVrf(
+      VrfId vrfId,
+      const folly::F14FastSet<folly::CIDRNetwork>& prefixes,
+      const TinyPeerInfo& source = kV4LocalPeerInfo);
+
  protected:
   void createFib() override;
 
@@ -386,6 +424,16 @@ class RibDC : public RibBase {
   FsdbSyncer* fsdbSyncer_{nullptr};
 
  private:
+  RibVrf& getVrfForControllerRoutes(VrfId vrfId);
+
+  // Returns the RibVrf for @vrfId; throws std::invalid_argument if absent.
+  RibVrf& getVrfForRouteApi(VrfId vrfId, std::string_view operation);
+
+  static std::shared_ptr<RouteInfo> findRouteFromSource(
+      const RibVrf& vrf,
+      const folly::CIDRNetwork& prefix,
+      const TinyPeerInfo& source);
+
   // Whether path selection policy (CPS) changes re-evaluate the VRF.
   static bool isVrfCPSCapable(VrfId vrfId) noexcept {
     return vrfId == fboss::kDefaultVrf;

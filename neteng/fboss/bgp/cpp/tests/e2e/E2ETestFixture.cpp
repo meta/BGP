@@ -3541,7 +3541,7 @@ std::optional<uint64_t> E2ETestFixture::getRibNexthopEpoch(
     const folly::IPAddress& nexthop) {
   std::optional<uint64_t> epoch;
   rib_->getEventBase().runInEventBaseThreadAndWait([&] {
-    const auto it = rib_->nexthopInfoMap_.find(nexthop);
+    const auto it = rib_->nexthopInfoMap_.find(NexthopKey{nexthop});
     if (it != rib_->nexthopInfoMap_.end()) {
       epoch = it->second.getEpoch();
     }
@@ -3582,7 +3582,7 @@ std::optional<size_t> E2ETestFixture::getNexthopRouteCount(
     const folly::IPAddress& nexthopIp) {
   std::optional<size_t> routeCount;
   rib_->getEventBase().runInEventBaseThreadAndWait([&] {
-    auto it = rib_->nexthopInfoMap_.find(nexthopIp);
+    auto it = rib_->nexthopInfoMap_.find(NexthopKey{nexthopIp});
     if (it != rib_->nexthopInfoMap_.end()) {
       routeCount = it->second.getRouteInfoListSize();
     }

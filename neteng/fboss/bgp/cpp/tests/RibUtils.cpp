@@ -228,8 +228,7 @@ std::optional<FibOutRoute> MockFib::updateUnicastRoute(
     std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
     const bool isLocalRouteBest,
     const bool installToFib,
-    const folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>&
-        nexthopInfoMap,
+    const NexthopInfoMap& nexthopInfoMap,
     const std::optional<uint32_t>& classId,
     std::shared_ptr<const NexthopTopoInfoMap> nexthopTopoInfoMap,
     const BgpRouteType,

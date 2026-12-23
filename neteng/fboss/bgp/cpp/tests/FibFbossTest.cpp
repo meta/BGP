@@ -91,8 +91,7 @@ class FibFixture : public ::testing::Test {
   folly::coro::CancellableAsyncScope asyncScope_;
   std::thread evbThread_;
   bgp::coro::MPMCQueue<Fib::FibMessage> fibMsgQ_;
-  folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>
-      nexthopInfoMap_;
+  NexthopInfoMap nexthopInfoMap_;
 };
 
 struct RouteTestData {

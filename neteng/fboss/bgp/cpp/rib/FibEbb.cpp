@@ -146,8 +146,7 @@ std::optional<FibOutRoute> FibEbb::updateUnicastRoute(
     std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
     const bool /*isLocalRouteBest*/,
     const bool installToFib,
-    const folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>&
-        nexthopInfoMap,
+    const NexthopInfoMap& nexthopInfoMap,
     const std::optional<uint32_t>& classId,
     std::shared_ptr<const NexthopTopoInfoMap> /*nexthopTopoInfoMap*/,
     const BgpRouteType routeType,
@@ -189,7 +188,7 @@ std::optional<FibOutRoute> FibEbb::updateUnicastRoute(
      */
     nht.weight() = 1;
 
-    auto it = nexthopInfoMap.find(nh);
+    auto it = nexthopInfoMap.find(NexthopKey{nh});
     std::optional<bool> isConnected;
     const std::string* interfaceName{nullptr};
     // Set whether the next hop is directly connected for the next hop

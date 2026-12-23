@@ -32,7 +32,7 @@ std::optional<FibOutRoute> TestFib::updateUnicastRoute(
     std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
     const bool isLocalRouteBest,
     const bool installToFib,
-    const folly::F14NodeMap<folly::IPAddress, NexthopInfo>& /*nextHopInfoMap*/,
+    const NexthopInfoMap& /*nextHopInfoMap*/,
     const std::optional<uint32_t>& /*classId*/,
     std::shared_ptr<const NexthopTopoInfoMap> /*nhtTopo*/,
     const BgpRouteType /*routeType*/,

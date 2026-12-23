@@ -157,20 +157,20 @@ TEST_F(VrfProgrammingRequestsTest, NhVrfPendingFibBatchTracksLifecycle) {
       .ip = folly::IPAddress("10.0.0.2"), .nextHopVrfId = fboss::kDefaultVrf};
   owner_.nexthopCache_ = std::make_shared<NexthopCache>();
   owner_.nexthopCache_->registerAndGetNexthopStatus(key);
-  owner_.nexthopInfoMap_.try_emplace(key.ip, NexthopStatus(key, true, 1));
+  owner_.nexthopInfoMap_.try_emplace(key, NexthopStatus(key, true, 1));
   RibStats::incrNexthopInfoCount();
   first.addToFibBatch(entry);
   first.addToFibBatch(entry);
   second.addToFibBatch(other);
   EXPECT_EQ(2, owner_.pendingFibBatchVrfs_.size());
-  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key.ip));
+  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key));
 
   first.clearFibBatch();
   EXPECT_EQ(1, owner_.pendingFibBatchVrfs_.size());
-  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key.ip));
+  EXPECT_FALSE(owner_.checkAndDeleteNexthopInfo(key));
   second.clear();
   EXPECT_TRUE(owner_.pendingFibBatchVrfs_.empty());
-  EXPECT_TRUE(owner_.checkAndDeleteNexthopInfo(key.ip));
+  EXPECT_TRUE(owner_.checkAndDeleteNexthopInfo(key));
 
   auto& replacement =
       first.ribEntries().try_emplace(prefix, prefix).first->second;
@@ -192,15 +192,15 @@ TEST_F(VrfProgrammingRequestsTest, NhVrfBulkCleanupWaitsForAllBatches) {
       .ip = folly::IPAddress("10.0.0.2"), .nextHopVrfId = fboss::kDefaultVrf};
   owner_.nexthopCache_ = std::make_shared<NexthopCache>();
   owner_.nexthopCache_->registerAndGetNexthopStatus(key);
-  owner_.nexthopInfoMap_.try_emplace(key.ip, NexthopStatus(key, true, 1));
+  owner_.nexthopInfoMap_.try_emplace(key, NexthopStatus(key, true, 1));
   RibStats::incrNexthopInfoCount();
   vrf.addToFibBatch(entry);
 
   owner_.deleteUnusedNexthopInfos();
-  EXPECT_TRUE(owner_.nexthopInfoMap_.contains(key.ip));
+  EXPECT_TRUE(owner_.nexthopInfoMap_.contains(key));
   vrf.clearFibBatch();
   owner_.deleteUnusedNexthopInfos();
-  EXPECT_FALSE(owner_.nexthopInfoMap_.contains(key.ip));
+  EXPECT_FALSE(owner_.nexthopInfoMap_.contains(key));
 }
 
 CO_TEST_F(VrfProgrammingRequestsTest, PopsVrfsInPushOrder) {

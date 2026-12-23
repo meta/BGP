@@ -1248,13 +1248,10 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    * While any VRF's fibBatchList_ is not empty, the NexthopInfo is kept. The
    * FIB loop deletes it after it takes the batch.
    *
-   * @param nexthop The nexthop IP address to check for deletion
+   * @param nexthop The resolution key to check for deletion
    * @return True if the NexthopInfo was deleted, false otherwise
    */
-  bool checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop);
-
-  using NexthopInfoMap =
-      folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>;
+  bool checkAndDeleteNexthopInfo(const NexthopKey& nexthop);
 
   /*
    * Unregisters the nexthop from NexthopCache and erases its NexthopInfo.
@@ -1394,8 +1391,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
    *  2. IGP cost
    *  3. List of all BgpRouteInfo objects associated with the nexthop prefix.
    */
-  folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>
-      nexthopInfoMap_;
+  NexthopInfoMap nexthopInfoMap_;
 
   /**
    * RIB-IN-driven nexthop tracking (all RIB-thread only).

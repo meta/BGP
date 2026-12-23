@@ -24,6 +24,7 @@
 
 #include <boost/noncopyable.hpp>
 #include <folly/IPAddress.h>
+#include <folly/container/F14Map.h>
 #include <folly/coro/AsyncScope.h>
 
 #include "fboss/agent/Constants.h"
@@ -41,6 +42,9 @@ class EventBase;
 namespace facebook::bgp {
 
 class RibBase;
+
+using NexthopInfoMap =
+    folly::F14NodeMap<NexthopKey, NexthopInfo, NexthopKey::Hash>;
 
 /**
  * Abstract interface for FIB (Forwarding Information Base) implementations.
@@ -105,8 +109,7 @@ class Fib : public boost::noncopyable {
       std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
       const bool isLocalRouteBest,
       const bool installToFib,
-      const folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>&
-          nextHopInfoMap,
+      const NexthopInfoMap& nextHopInfoMap,
       const std::optional<uint32_t>& classId = std::nullopt,
       std::shared_ptr<const NexthopTopoInfoMap> nexthopTopoInfoMap = nullptr,
       const BgpRouteType routeType = BgpRouteType::UNKNOWN,
@@ -123,8 +126,7 @@ class Fib : public boost::noncopyable {
       std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
       const bool isLocalRouteBest,
       const bool installToFib,
-      const folly::F14NodeMap<folly::IPAddress, facebook::bgp::NexthopInfo>&
-          nextHopInfoMap,
+      const NexthopInfoMap& nextHopInfoMap,
       const std::optional<uint32_t>& classId,
       std::shared_ptr<const NexthopTopoInfoMap> nexthopTopoInfoMap,
       const BgpRouteType routeType,

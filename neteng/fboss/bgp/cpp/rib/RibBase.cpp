@@ -1242,9 +1242,6 @@ void RibBase::processRibInNexthopUpdate(
   // Process each NexthopStatus in the update
   for (const auto& queuedStatus : nexthopUpdate.nexthopStatuses) {
     const auto& nexthop = queuedStatus.getNexthopKey();
-    if (nexthop.nextHopVrfId != fboss::kDefaultVrf) {
-      continue;
-    }
     const auto& nexthopIp = nexthop.ip;
     XLOGF(
         DBG2,
@@ -1253,7 +1250,7 @@ void RibBase::processRibInNexthopUpdate(
         nexthop.nextHopVrfId);
 
     // Check if the nexthop exists in nexthopInfoMap_
-    auto it = nexthopInfoMap_.find(nexthopIp);
+    auto it = nexthopInfoMap_.find(nexthop);
     if (it != nexthopInfoMap_.end()) {
       /*
        * Skip an update older than the status the NexthopInfo already holds.
@@ -3961,13 +3958,14 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
   if (nexthop.isZero()) {
     return nullptr;
   }
-  auto it = nexthopInfoMap_.find(nexthop);
+  const NexthopKey key{.ip = nexthop, .nextHopVrfId = fboss::kDefaultVrf};
+  auto it = nexthopInfoMap_.find(key);
   if (it != nexthopInfoMap_.end()) {
     XLOGF(
         DBG2,
         "Found existing NexthopInfo for nexthop {} (vrf={}) (reachable: {}, igpCost: {})",
         nexthop.str(),
-        fboss::kDefaultVrf,
+        key.nextHopVrfId,
         it->second.isReachable(),
         it->second.getIgpCost().has_value()
             ? std::to_string(it->second.getIgpCost().value())
@@ -3980,7 +3978,6 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
    * nexthopCache will always return a NexthopStatus, creating a new one with
    * default values if needed
    */
-  const NexthopKey key{.ip = nexthop, .nextHopVrfId = fboss::kDefaultVrf};
   auto nextHopStatus = nexthopCache_->registerAndGetNexthopStatus(key);
   const bool isReachable = nextHopStatus.isReachable();
   const auto igpCost = nextHopStatus.getIgpCost();
@@ -3990,7 +3987,7 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
       DBG2,
       "Retrieved nexthop status from nexthopCache for {} (vrf={}): reachable={}, igpCost={}, isConnected={}",
       nexthop.str(),
-      fboss::kDefaultVrf,
+      key.nextHopVrfId,
       isReachable,
       igpCost.has_value() ? std::to_string(igpCost.value()) : "unset",
       isConnected.has_value() ? std::to_string(isConnected.value()) : "unset");
@@ -4002,7 +3999,7 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
    * preserved (the FBOSS source hardcodes it false).
    */
   auto [newIt, inserted] =
-      nexthopInfoMap_.emplace(nexthop, NexthopInfo(nextHopStatus));
+      nexthopInfoMap_.emplace(key, NexthopInfo(nextHopStatus));
   if (inserted) {
     RibStats::incrNexthopInfoCount();
     // TODO_NH_VRF: Count unresolvable nexthops in the counters of their VRF.
@@ -4015,7 +4012,7 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
       INFO,
       "Created new NexthopInfo for nexthop {} (vrf={}) (reachable: {}, igpCost: {}, isConnected: {})",
       nexthop.str(),
-      fboss::kDefaultVrf,
+      key.nextHopVrfId,
       isReachable,
       igpCost.has_value() ? std::to_string(igpCost.value()) : "unset",
       isConnected.has_value() ? std::to_string(isConnected.value()) : "unset");
@@ -4040,7 +4037,8 @@ RibBase::getNexthopInfo(const std::shared_ptr<const BgpPath>& attrs) {
 }
 
 bool RibBase::unlinkRouteInfoAndCleanupNexthop(RouteInfo& routeInfo) {
-  const auto nexthop = routeInfo.attrs->getNexthop();
+  const NexthopKey nexthop{
+      .ip = routeInfo.attrs->getNexthop(), .nextHopVrfId = fboss::kDefaultVrf};
   if (!routeInfo.unlinkFromNexthopInfo()) {
     return false;
   }
@@ -4048,7 +4046,7 @@ bool RibBase::unlinkRouteInfoAndCleanupNexthop(RouteInfo& routeInfo) {
   return true;
 }
 
-bool RibBase::checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop) {
+bool RibBase::checkAndDeleteNexthopInfo(const NexthopKey& nexthop) {
   XCHECK(nexthopCache_)
       << "nexthopCache_ must not be null when nexthop tracking is enabled";
 
@@ -4058,8 +4056,8 @@ bool RibBase::checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop) {
     XLOGF(
         DBG2,
         "NexthopInfo for {} (vrf={}) not found in nexthopInfoMap_",
-        nexthop.str(),
-        fboss::kDefaultVrf);
+        nexthop.ip.str(),
+        nexthop.nextHopVrfId);
     return false;
   }
 
@@ -4070,8 +4068,8 @@ bool RibBase::checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop) {
     XLOGF(
         DBG3,
         "Not deleting NexthopInfo for {} (vrf={}): still has associated RouteInfo objects",
-        nexthop.str(),
-        fboss::kDefaultVrf);
+        nexthop.ip.str(),
+        nexthop.nextHopVrfId);
     return false;
   }
   /*
@@ -4087,7 +4085,7 @@ bool RibBase::checkAndDeleteNexthopInfo(const folly::IPAddress& nexthop) {
   return true;
 }
 
-RibBase::NexthopInfoMap::iterator RibBase::deleteNexthopInfo(
+NexthopInfoMap::iterator RibBase::deleteNexthopInfo(
     NexthopInfoMap::iterator it) {
   const auto& nexthop = it->first;
   /*
@@ -4099,10 +4097,9 @@ RibBase::NexthopInfoMap::iterator RibBase::deleteNexthopInfo(
   XLOGF(
       DBG2,
       "Deleting nexthop status for {} (vrf={}) from nexthopCache",
-      nexthop.str(),
-      fboss::kDefaultVrf);
-  nexthopCache_->unregisterAndRemoveNexthopStatus(
-      NexthopKey{.ip = nexthop, .nextHopVrfId = fboss::kDefaultVrf});
+      nexthop.ip.str(),
+      nexthop.nextHopVrfId);
+  nexthopCache_->unregisterAndRemoveNexthopStatus(nexthop);
 
   // TODO_NH_VRF: Count unresolvable nexthops in the counters of their VRF.
   if (!it->second.isResolvedForSelection()) {
@@ -4113,8 +4110,8 @@ RibBase::NexthopInfoMap::iterator RibBase::deleteNexthopInfo(
   XLOGF(
       DBG2,
       "Deleting NexthopInfo for {} (vrf={}) from nexthopInfoMap_",
-      nexthop.str(),
-      fboss::kDefaultVrf);
+      nexthop.ip.str(),
+      nexthop.nextHopVrfId);
   RibStats::decrNexthopInfoCount();
   return nexthopInfoMap_.erase(it);
 }
@@ -4176,7 +4173,7 @@ std::optional<TNexthopInfo> RibBase::getNexthopInfoForNexthop(
   std::optional<TNexthopInfo> result;
 
   evb_.runImmediatelyOrRunInEventBaseThreadAndWait([&]() {
-    auto it = nexthopInfoMap_.find(nexthop);
+    auto it = nexthopInfoMap_.find(NexthopKey{nexthop});
     if (it == nexthopInfoMap_.end()) {
       result = std::nullopt;
       return;
@@ -4196,13 +4193,15 @@ std::vector<TNexthopInfo> RibBase::getNexthopInfos(
       // No filter: return every entry in the nexthop cache.
       result.reserve(nexthopInfoMap_.size());
       for (const auto& [nexthop, nexthopInfo] : nexthopInfoMap_) {
-        result.push_back(toTNexthopInfo(nexthop, nexthopInfo));
+        if (nexthop.nextHopVrfId == fboss::kDefaultVrf) {
+          result.push_back(toTNexthopInfo(nexthop.ip, nexthopInfo));
+        }
       }
       return;
     }
 
     for (const auto& nexthop : nexthops) {
-      auto it = nexthopInfoMap_.find(nexthop);
+      auto it = nexthopInfoMap_.find(NexthopKey{nexthop});
       if (it != nexthopInfoMap_.end()) {
         result.push_back(toTNexthopInfo(nexthop, it->second));
       }

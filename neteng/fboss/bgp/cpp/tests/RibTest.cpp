@@ -10559,7 +10559,7 @@ TEST_F(RibNexthopTrackingFixture, RibInAnnouncementWithNexthopTracking) {
   ASSERT_NE(entry, rib_->defaultVrf_.ribEntries().end());
 
   // Verify that the NexthopInfo was created in the nexthopInfoMap_
-  auto nexthopInfoIt = rib_->nexthopInfoMap_.find(kPeerAddr1);
+  auto nexthopInfoIt = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
   ASSERT_NE(nexthopInfoIt, rib_->nexthopInfoMap_.end());
 
   // Verify that the NexthopInfo has the correct IGP cost
@@ -10604,7 +10604,7 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
     ASSERT_NE(entry, rib_->defaultVrf_.ribEntries().end());
     initialRouteInfo = entry->second.getRouteInfo(peerId, kDefaultPathID);
     ASSERT_NE(initialRouteInfo, nullptr);
-    auto nexthopInfo = rib_->nexthopInfoMap_.find(kPeerAddr1);
+    auto nexthopInfo = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
     ASSERT_NE(nexthopInfo, rib_->nexthopInfoMap_.end());
     EXPECT_EQ(1, nexthopInfo->second.getRouteInfoListSize());
   });
@@ -10616,7 +10616,10 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
         iBgpPeer_, initialAttrs, prefixBatch.front());
     const auto& entry = rib_->defaultVrf_.ribEntries().at(kV4Prefix1);
     EXPECT_EQ(initialRouteInfo, entry.getRouteInfo(peerId, kDefaultPathID));
-    EXPECT_EQ(1, rib_->nexthopInfoMap_.at(kPeerAddr1).getRouteInfoListSize());
+    EXPECT_EQ(
+        1,
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1})
+            .getRouteInfoListSize());
   });
 
   auto refreshedAttrs = makeAttrs(5, kPeerAddr1);
@@ -10630,7 +10633,10 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
     EXPECT_NE(initialRouteInfo, refreshedRouteInfo);
     EXPECT_FALSE(initialRouteInfo->isOnNextHopList());
     EXPECT_TRUE(refreshedRouteInfo->isOnNextHopList());
-    EXPECT_EQ(1, rib_->nexthopInfoMap_.at(kPeerAddr1).getRouteInfoListSize());
+    EXPECT_EQ(
+        1,
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1})
+            .getRouteInfoListSize());
   });
 
   auto changedNexthopAttrs = makeAttrs(6, kPeerAddr2);
@@ -10644,8 +10650,12 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
     EXPECT_FALSE(refreshedRouteInfo->isOnNextHopList());
     EXPECT_TRUE(changedNexthopRouteInfo->isOnNextHopList());
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr1));
-    EXPECT_EQ(1, rib_->nexthopInfoMap_.at(kPeerAddr2).getRouteInfoListSize());
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1}));
+    EXPECT_EQ(
+        1,
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr2})
+            .getRouteInfoListSize());
     EXPECT_FALSE(rib_->nexthopCache_->isRegistered({kPeerAddr1}));
   });
   tcData->publishStats();
@@ -10656,7 +10666,8 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
         iBgpPeer_, nullptr, prefixBatch.front());
     EXPECT_FALSE(changedNexthopRouteInfo->isOnNextHopList());
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr2));
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr2}));
     EXPECT_FALSE(rib_->nexthopCache_->isRegistered({kPeerAddr2}));
   });
   tcData->publishStats();
@@ -10670,14 +10681,20 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
         iBgpPeer_, sharedNexthopAttrs, firstPath);
     rib_->processSingleRibInUpdateForTest(
         iBgpPeer_, sharedNexthopAttrs, secondPath);
-    EXPECT_EQ(2, rib_->nexthopInfoMap_.at(kPeerAddr1).getRouteInfoListSize());
+    EXPECT_EQ(
+        2,
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1})
+            .getRouteInfoListSize());
   });
   tcData->publishStats();
   EXPECT_EQ(1, tcData->getCounter(RibStats::kRibUnresolvableNexthopsCount));
 
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     rib_->processSingleRibInUpdateForTest(iBgpPeer_, nullptr, firstPath);
-    EXPECT_EQ(1, rib_->nexthopInfoMap_.at(kPeerAddr1).getRouteInfoListSize());
+    EXPECT_EQ(
+        1,
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1})
+            .getRouteInfoListSize());
     EXPECT_TRUE(rib_->nexthopCache_->isRegistered({kPeerAddr1}));
   });
   tcData->publishStats();
@@ -10686,7 +10703,8 @@ TEST_F(RibNexthopTrackingFixture, PathUpdatesMaintainNexthopAssociations) {
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     rib_->processSingleRibInUpdateForTest(iBgpPeer_, nullptr, secondPath);
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr1));
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1}));
     EXPECT_FALSE(rib_->nexthopCache_->isRegistered({kPeerAddr1}));
   });
   tcData->publishStats();
@@ -10855,8 +10873,8 @@ TEST_F(RibNexthopTrackingFixture, RibInNexthopUpdate) {
   fibFuture.wait();
 
   // Verify both nexthops are in the nexthopInfoMap_
-  auto nexthopInfoIt1 = rib_->nexthopInfoMap_.find(kPeerAddr1);
-  auto nexthopInfoIt2 = rib_->nexthopInfoMap_.find(kPeerAddr2);
+  auto nexthopInfoIt1 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
+  auto nexthopInfoIt2 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr2});
   ASSERT_NE(nexthopInfoIt1, rib_->nexthopInfoMap_.end());
   ASSERT_NE(nexthopInfoIt2, rib_->nexthopInfoMap_.end());
   EXPECT_EQ(nexthopInfoIt1->second.getRouteInfoListSize(), 1);
@@ -11220,7 +11238,8 @@ TEST_F(
     rib_->processRibInNexthopUpdate(
         RibInNexthopUpdate(std::move(queuedStatuses)));
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr1));
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1}));
 
     EXPECT_TRUE(nexthopCache
                     ->addOrUpdateNextHopStatus({NexthopStatus(
@@ -11238,7 +11257,7 @@ TEST_F(
       PrefixPathIds{{kV4Prefix1, kDefaultPathID}}, iBgpPeer_, attrs);
 
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
-    auto nexthopInfoIt = rib_->nexthopInfoMap_.find(kPeerAddr1);
+    auto nexthopInfoIt = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
     ASSERT_NE(rib_->nexthopInfoMap_.end(), nexthopInfoIt);
     EXPECT_TRUE(nexthopInfoIt->second.isReachable());
     EXPECT_EQ(std::optional<uint32_t>(100), nexthopInfoIt->second.getIgpCost());
@@ -11291,7 +11310,7 @@ TEST_F(
     rib_->processRibInNexthopUpdate(
         RibInNexthopUpdate(std::move(queuedStatuses)));
 
-    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(kPeerAddr1);
+    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1});
     EXPECT_TRUE(nexthopInfo.isReachable());
     EXPECT_EQ(std::optional<uint32_t>(100), nexthopInfo.getIgpCost());
   });
@@ -11324,7 +11343,7 @@ TEST_F(
     rib_->processRibInNexthopUpdate(
         RibInNexthopUpdate(std::move(queuedStatuses)));
 
-    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(kPeerAddr1);
+    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1});
     EXPECT_FALSE(nexthopInfo.isReachable());
     EXPECT_FALSE(nexthopInfo.getIgpCost().has_value());
   });
@@ -11359,7 +11378,7 @@ TEST_F(
     rib_->processRibInNexthopUpdate(
         RibInNexthopUpdate(std::move(firstStatuses)));
 
-    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(kPeerAddr1);
+    const auto& nexthopInfo = rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1});
     EXPECT_TRUE(nexthopInfo.isReachable());
     EXPECT_EQ(std::optional<uint32_t>(20), nexthopInfo.getIgpCost());
   });
@@ -11381,7 +11400,7 @@ TEST_F(
     rib_->processSingleRibInUpdateForTest(
         iBgpPeer_, pathVia(kPeerAddr1), prefixPathId);
     ASSERT_EQ(1, rib_->nexthopInfoMap_.size());
-    const auto& underlayInfo = rib_->nexthopInfoMap_.at(kPeerAddr1);
+    const auto& underlayInfo = rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1});
     const auto underlayEpoch = underlayInfo.getEpoch();
     const auto updates = cache->addOrUpdateNextHopStatus(
         {NexthopStatus(other, /*isReachable=*/false)});
@@ -11426,11 +11445,11 @@ TEST_F(RibNexthopTrackingFixture, FibMetadataUsesDefaultTrackingStatus) {
                           const bool,
                           const MockFib::NexthopInfoMap& nexthopInfoMap) {
         EXPECT_EQ(1, rib_->nexthopInfoMap_.size());
-        EXPECT_TRUE(rib_->nexthopInfoMap_.contains(kPeerAddr1));
+        EXPECT_TRUE(rib_->nexthopInfoMap_.contains(NexthopKey{kPeerAddr1}));
         EXPECT_TRUE(cache->isRegistered(underlay));
         EXPECT_TRUE(cache->isRegistered(other));
         EXPECT_EQ(1, nexthopInfoMap.size());
-        const auto it = nexthopInfoMap.find(kPeerAddr1);
+        const auto it = nexthopInfoMap.find(NexthopKey{kPeerAddr1});
         if (it != nexthopInfoMap.end()) {
           programmedStatuses.push_back(
               FibNexthopMetadata{
@@ -11467,7 +11486,8 @@ TEST_F(RibNexthopTrackingFixture, FibMetadataUsesDefaultTrackingStatus) {
 
   fibFuture = fib_->getFibProgramFuture();
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
-    const auto epoch = rib_->nexthopInfoMap_.at(kPeerAddr1).getEpoch();
+    const auto epoch =
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getEpoch();
     const auto updates = cache->addOrUpdateNextHopStatus({NexthopStatus(
         other,
         /*isReachable=*/true,
@@ -11478,7 +11498,8 @@ TEST_F(RibNexthopTrackingFixture, FibMetadataUsesDefaultTrackingStatus) {
     EXPECT_EQ(1, updates.size());
     rib_->processRibInNexthopUpdate(RibInNexthopUpdate(updates));
     EXPECT_EQ(90, cache->getNexthopStatus(other)->getIgpCost());
-    EXPECT_EQ(epoch, rib_->nexthopInfoMap_.at(kPeerAddr1).getEpoch());
+    EXPECT_EQ(
+        epoch, rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getEpoch());
     rib_->fromFibMessageQ_.push(Fib::FibSyncReq{});
   });
   fibFuture.wait();
@@ -11506,7 +11527,7 @@ TEST_F(
         NexthopKey{.ip = kPeerAddr1}, /*isReachable=*/true, 10)});
     rib_->processSingleRibInUpdateForTest(
         iBgpPeer_, pathVia(kPeerAddr1), {kV4Prefix1, kDefaultPathID});
-    const auto epoch = rib_->nexthopInfoMap_.at(underlay.ip).getEpoch();
+    const auto epoch = rib_->nexthopInfoMap_.at(underlay).getEpoch();
     const auto pending = cache->addOrUpdateNextHopStatus(
         {NexthopStatus(NexthopKey{.ip = kPeerAddr1}, /*isReachable=*/false)});
     ASSERT_EQ(1, pending.size());
@@ -11514,15 +11535,14 @@ TEST_F(
         RibInNexthopUpdate({NexthopStatus(other, /*isReachable=*/false)}));
     EXPECT_EQ(1, rib_->nexthopInfoMap_.size());
     EXPECT_FALSE(cache->getNexthopStatus(other).has_value());
-    EXPECT_TRUE(rib_->nexthopInfoMap_.at(underlay.ip).isResolvedForSelection());
-    EXPECT_EQ(epoch, rib_->nexthopInfoMap_.at(underlay.ip).getEpoch());
+    EXPECT_TRUE(rib_->nexthopInfoMap_.at(underlay).isResolvedForSelection());
+    EXPECT_EQ(epoch, rib_->nexthopInfoMap_.at(underlay).getEpoch());
 
     rib_->processRibInNexthopUpdate(RibInNexthopUpdate(pending));
-    EXPECT_FALSE(
-        rib_->nexthopInfoMap_.at(underlay.ip).isResolvedForSelection());
+    EXPECT_FALSE(rib_->nexthopInfoMap_.at(underlay).isResolvedForSelection());
     EXPECT_EQ(
         pending.front().getEpoch(),
-        rib_->nexthopInfoMap_.at(underlay.ip).getEpoch());
+        rib_->nexthopInfoMap_.at(underlay).getEpoch());
   });
 }
 
@@ -11543,7 +11563,7 @@ TEST_F(RibNexthopTrackingFixture, MixedResolutionKeysProcessDefaultStatuses) {
     EXPECT_EQ(other, withdrawal.front().getNexthopKey());
     EXPECT_EQ(underlay, withdrawal.back().getNexthopKey());
     rib_->processRibInNexthopUpdate(RibInNexthopUpdate(withdrawal));
-    const auto& info = rib_->nexthopInfoMap_.at(kPeerAddr1);
+    const auto& info = rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1});
     EXPECT_FALSE(info.isReachable());
     EXPECT_EQ(withdrawal.back().getEpoch(), info.getEpoch());
 
@@ -11590,14 +11610,14 @@ TEST_F(RibNexthopTrackingFixture, StaleNexthopUpdateIsSkippedAndCounted) {
 
     EXPECT_EQ(
         std::optional<uint32_t>(20),
-        rib_->nexthopInfoMap_.at(kPeerAddr1).getIgpCost());
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getIgpCost());
     EXPECT_EQ(skippedBefore + 1, staleNexthopUpdateSkippedCount());
 
     rib_->processRibInNexthopUpdate(
         RibInNexthopUpdate(std::move(latestStatuses)));
     EXPECT_EQ(
         std::optional<uint32_t>(30),
-        rib_->nexthopInfoMap_.at(kPeerAddr1).getIgpCost());
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getIgpCost());
   });
 }
 
@@ -11632,7 +11652,7 @@ TEST_F(RibNexthopTrackingFixture, NexthopUpdatesForTwoNexthopsApplyOutOfOrder) {
 
     EXPECT_EQ(
         std::optional<uint32_t>(20),
-        rib_->nexthopInfoMap_.at(kPeerAddr2).getIgpCost());
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr2}).getIgpCost());
   });
 }
 
@@ -11657,7 +11677,7 @@ TEST_F(RibNexthopTrackingFixture, UnstampedNexthopUpdateAlwaysRereads) {
 
     EXPECT_EQ(
         std::optional<uint32_t>(20),
-        rib_->nexthopInfoMap_.at(kPeerAddr1).getIgpCost());
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getIgpCost());
   });
 }
 
@@ -11685,7 +11705,7 @@ TEST_F(RibNexthopTrackingFixture, NexthopUpdateWithEqualEpochRereads) {
 
     EXPECT_EQ(
         std::optional<uint32_t>(30),
-        rib_->nexthopInfoMap_.at(kPeerAddr1).getIgpCost());
+        rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1}).getIgpCost());
   });
 }
 
@@ -11721,7 +11741,8 @@ TEST_F(
         RibInNexthopUpdate({staleStatuses.front(), statusesB.front()}));
 
     EXPECT_TRUE(rib_->defaultVrf_.ribEoRReceived());
-    EXPECT_TRUE(rib_->nexthopInfoMap_.at(kPeerAddr2).isResolvedForSelection());
+    EXPECT_TRUE(rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr2})
+                    .isResolvedForSelection());
   });
 }
 
@@ -11752,7 +11773,7 @@ TEST_F(
                     const bool,
                     const MockFib::NexthopInfoMap& nexthopInfoMap) {
         programmed = true;
-        const auto it = nexthopInfoMap.find(kPeerAddr1);
+        const auto it = nexthopInfoMap.find(NexthopKey{kPeerAddr1});
         if (it != nexthopInfoMap.end()) {
           programmedN1 =
               FibNexthopView{it->second.getIfName(), it->second.isConnected()};
@@ -11789,7 +11810,8 @@ TEST_F(
   EXPECT_EQ(std::optional<bool>(true), programmedN1->isConnected);
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr1));
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1}));
     EXPECT_FALSE(nexthopCache->isRegistered({kPeerAddr1}));
   });
 }
@@ -11818,7 +11840,7 @@ TEST_F(
                     const MockFib::NexthopInfoMap& nexthopInfoMap) {
         requestNamesN1 =
             weightedNexthops && weightedNexthops->contains(kPeerAddr1);
-        const auto it = nexthopInfoMap.find(kPeerAddr1);
+        const auto it = nexthopInfoMap.find(NexthopKey{kPeerAddr1});
         if (it != nexthopInfoMap.end()) {
           programmedN1IfName = it->second.getIfName();
         }
@@ -11855,7 +11877,8 @@ TEST_F(
   EXPECT_EQ(std::optional<std::string>("eth1/1/1"), programmedN1IfName);
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
     EXPECT_EQ(
-        rib_->nexthopInfoMap_.end(), rib_->nexthopInfoMap_.find(kPeerAddr1));
+        rib_->nexthopInfoMap_.end(),
+        rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1}));
     EXPECT_FALSE(nexthopCache->isRegistered({kPeerAddr1}));
   });
 }
@@ -11888,15 +11911,16 @@ TEST_F(
         fboss::kDefaultVrf, std::chrono::milliseconds(0));
     rib_->processSingleRibInUpdateForTest(
         iBgpPeer_, pathVia(kPeerAddr2), prefixPathId);
-    ASSERT_TRUE(rib_->nexthopInfoMap_.contains(kPeerAddr1));
-    ASSERT_TRUE(rib_->nexthopInfoMap_.at(kPeerAddr1).isRouteInfoListEmpty());
+    ASSERT_TRUE(rib_->nexthopInfoMap_.contains(NexthopKey{kPeerAddr1}));
+    ASSERT_TRUE(rib_->nexthopInfoMap_.at(NexthopKey{kPeerAddr1})
+                    .isRouteInfoListEmpty());
     rib_->processSingleRibInUpdateForTest(
         iBgpPeer_, pathVia(kPeerAddr1), otherPrefixPathId);
   });
   fibFuture.wait();
 
   rib_->evb_.runInEventBaseThreadAndWait([&]() {
-    const auto it = rib_->nexthopInfoMap_.find(kPeerAddr1);
+    const auto it = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
     ASSERT_NE(rib_->nexthopInfoMap_.end(), it);
     EXPECT_FALSE(it->second.isRouteInfoListEmpty());
     EXPECT_TRUE(nexthopCache->isRegistered({kPeerAddr1}));
@@ -12241,8 +12265,8 @@ TEST_F(RibNexthopTrackingFixture, RouteFlappingWithUniqueNexthop) {
     fibFuture.wait();
 
     // Verify both nexthops are in the nexthopInfoMap_
-    auto nexthopInfoIt1 = rib_->nexthopInfoMap_.find(kPeerAddr1);
-    auto nexthopInfoIt2 = rib_->nexthopInfoMap_.find(kPeerAddr2);
+    auto nexthopInfoIt1 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
+    auto nexthopInfoIt2 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr2});
     ASSERT_NE(nexthopInfoIt1, rib_->nexthopInfoMap_.end());
     ASSERT_NE(nexthopInfoIt2, rib_->nexthopInfoMap_.end());
     EXPECT_EQ(nexthopInfoIt1->second.getRouteInfoListSize(), 1);
@@ -12262,8 +12286,8 @@ TEST_F(RibNexthopTrackingFixture, RouteFlappingWithUniqueNexthop) {
      * Verify both reachable and unreachable nexthops are removed from the
      * nexthopInfoMap_ since routeInfos are removed
      */
-    nexthopInfoIt1 = rib_->nexthopInfoMap_.find(kPeerAddr1);
-    nexthopInfoIt2 = rib_->nexthopInfoMap_.find(kPeerAddr2);
+    nexthopInfoIt1 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr1});
+    nexthopInfoIt2 = rib_->nexthopInfoMap_.find(NexthopKey{kPeerAddr2});
     EXPECT_EQ(nexthopInfoIt1, rib_->nexthopInfoMap_.end());
     EXPECT_EQ(nexthopInfoIt2, rib_->nexthopInfoMap_.end());
 

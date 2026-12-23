@@ -62,7 +62,7 @@ class TestFib : public Fib {
       std::shared_ptr<const WeightedNexthopMap> weightedNexthops,
       const bool isLocalRouteBest,
       const bool installToFib,
-      const folly::F14NodeMap<folly::IPAddress, NexthopInfo>& nextHopInfoMap,
+      const NexthopInfoMap& nextHopInfoMap,
       const std::optional<uint32_t>& classId = std::nullopt,
       std::shared_ptr<const NexthopTopoInfoMap> nhtTopo = nullptr,
       const BgpRouteType routeType = BgpRouteType::UNKNOWN,

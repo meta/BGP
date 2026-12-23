@@ -752,8 +752,7 @@ void RibBase::processRibInAnnouncement(
      * can be advertised to peers before we send EoR. Process the aggregate
      * routes first
      */
-    auto* nexthopInfo =
-        peer == kVrfControllerPeerInfo ? nullptr : getNexthopInfo(attrs);
+    auto* nexthopInfo = getNexthopInfo(attrs);
     auto aggs = vrf.processSingleRibInUpdate(
         peer, attrs, pfxPathId, nexthopInfo, unlinkRouteInfo);
     for (auto& [network, bgpAttrs] : aggs) {

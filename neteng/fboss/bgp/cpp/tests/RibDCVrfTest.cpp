@@ -175,26 +175,31 @@ class RibDcDefaultVrfConvergenceTest : public RibDcNexthopTestBase {
       const std::vector<VrfId>& convergedVrfs) {
     cache_->addOrUpdateNextHopStatus(
         {NexthopStatus({.ip = nexthop_}, /*isReachable=*/true, 10)});
-    auto attrs = std::make_shared<BgpPath>(*buildBgpPathFields(1, 0, 0, 0));
-    attrs->setNexthop(nexthop_);
-    attrs->publish();
-    auto* info = owner_.getNexthopInfo(attrs);
-    ASSERT_NE(nullptr, info);
     owner_.createVrf(fboss::kDefaultVrf);
     owner_.createVrf(kTenantVrfId);
     for (const auto vrfId : vrfsWithRoute) {
-      auto& vrf = *owner_.findVrf(vrfId);
-      vrf.processSingleRibInUpdate(
-          peer_, attrs, {prefix_, kDefaultPathID}, info, [](RouteInfo& route) {
-            return route.unlinkFromNexthopInfo();
-          });
-      owner_.runBestPathSelection(
-          vrf.ribCounters(), vrf.ribEntries().at(prefix_));
+      ASSERT_NO_FATAL_FAILURE(addRoute(vrfId, peer_));
     }
     for (const auto vrfId : convergedVrfs) {
       markConverged(*owner_.findVrf(vrfId));
     }
     clearPathSelectionState();
+  }
+
+  // Adds a route through the nexthop from the peer and selects its best path.
+  void addRoute(VrfId vrfId, const TinyPeerInfo& peer) {
+    auto attrs = std::make_shared<BgpPath>(*buildBgpPathFields(1, 0, 0, 0));
+    attrs->setNexthop(nexthop_);
+    attrs->publish();
+    auto* info = owner_.getNexthopInfo(attrs);
+    ASSERT_NE(nullptr, info);
+    auto& vrf = *owner_.findVrf(vrfId);
+    vrf.processSingleRibInUpdate(
+        peer, attrs, {prefix_, kDefaultPathID}, info, [](RouteInfo& route) {
+          return route.unlinkFromNexthopInfo();
+        });
+    owner_.runBestPathSelection(
+        vrf.ribCounters(), vrf.ribEntries().at(prefix_));
   }
 
   void changeNexthopCost() {
@@ -261,6 +266,24 @@ TEST_F(
   EXPECT_TRUE(isMarked(kTenantVrfId));
   EXPECT_TRUE(isTimerArmed(kTenantVrfId));
   EXPECT_FALSE(isTimerArmed(fboss::kDefaultVrf));
+}
+
+// A controller route reacts to its VTEP like any route reacts to its nexthop.
+TEST_F(RibDcDefaultVrfConvergenceTest, ControllerRouteFollowsVtepChanges) {
+  ASSERT_NO_FATAL_FAILURE(addVrfs(
+      /*vrfsWithRoute=*/{}, /*convergedVrfs=*/{}));
+  ASSERT_NO_FATAL_FAILURE(addRoute(kTenantVrfId, kVrfControllerPeerInfo));
+  markConverged(*owner_.findVrf(kTenantVrfId));
+  ASSERT_FALSE(isMarked(kTenantVrfId));
+
+  convergeDefaultVrf();
+  EXPECT_TRUE(isMarked(kTenantVrfId));
+  EXPECT_TRUE(isTimerArmed(kTenantVrfId));
+
+  clearPathSelectionState();
+  ASSERT_NO_FATAL_FAILURE(changeNexthopCost());
+  EXPECT_TRUE(isMarked(kTenantVrfId));
+  EXPECT_TRUE(isTimerArmed(kTenantVrfId));
 }
 
 TEST_F(

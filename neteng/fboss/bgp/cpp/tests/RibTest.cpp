@@ -21,6 +21,8 @@
   FRIEND_TEST(                                                                 \
       QuarantineRibFixture, ControllerRoutesStayScopedUntilFibAcknowledges);   \
   FRIEND_TEST(RibFixture, ControllerWithdrawalPendingUntilFibAcknowledges);    \
+  FRIEND_TEST(                                                                 \
+      RibNexthopTrackingFixture, UnresolvedVtepRemovesControllerRoute);        \
   FRIEND_TEST(RibFixture, NonDefaultVrfIsNotAdvertisedWithoutBgpInVrf);        \
   FRIEND_TEST(RibFixture, ControllerRoutesRequireSupportedVrfAndConfig);       \
   FRIEND_TEST(RibFixture, EorSentInitializationEvent);                         \
@@ -284,6 +286,7 @@ using ::testing::AllOf;
 using ::testing::ElementsAreArray;
 using ::testing::Eq;
 using ::testing::InSequence;
+using ::testing::IsNull;
 using ::testing::Pair;
 using ::testing::Pointee;
 using ::testing::ResultOf;
@@ -10511,7 +10514,11 @@ int64_t inactivePathCount();
 int64_t timeseriesCount(const std::string& name);
 } // namespace
 
-TEST_F(RibNexthopTrackingFixture, ControllerVtepDoesNotGateDefaultFibSync) {
+/*
+ * A controller route links to a NexthopInfo for its VTEP. Like any tracked
+ * nexthop, an unresolved VTEP holds the initial sync until it resolves.
+ */
+TEST_F(RibNexthopTrackingFixture, ControllerVtepGatesDefaultFibSync) {
   const folly::IPAddress vtep("2001:db8:200::1");
   TControllerVxlanRoute route;
   route.prefix() =
@@ -10526,12 +10533,109 @@ TEST_F(RibNexthopTrackingFixture, ControllerVtepDoesNotGateDefaultFibSync) {
     rib_->createVrf(kTenantVrf);
     rib_->applyControllerRouteDelta(kTenantVrf, delta);
   });
-  EXPECT_FALSE(rib_->getNexthopInfoForNexthop(vtep));
+  auto client = makeServiceTestClient(*service_);
+  TGetNexthopInfosRequest request;
+  request.vrf_id() = kTenantVrf;
+  request.nexthops() = {vtep.str()};
+  const auto response =
+      folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request));
+  ASSERT_EQ(1, response.entries()->size());
+  const auto& info = response.entries()->front();
+  EXPECT_EQ(createTIpPrefix(vtep), *info.next_hop());
+  EXPECT_EQ(fboss::kDefaultVrf, info.resolution_vrf_id().to_optional());
+  EXPECT_EQ(1, *info.route_count());
+  EXPECT_FALSE(*info.is_resolved_for_selection());
+
+  request.vrf_id() = fboss::kDefaultVrf;
+  const auto underlay =
+      folly::coro::blockingWait(client->co_getNexthopInfosInVrf(request));
+  EXPECT_TRUE(underlay.entries()->empty());
 
   auto fibFuture = fib_->getFibProgramFuture();
   sendInitialPathComputation(std::chrono::seconds(30));
+  WITH_RETRIES_N_TIMED(100, std::chrono::milliseconds(10), {
+    ASSERT_EVENTUALLY_TRUE(isInitialPathComputationPending());
+  });
+  EXPECT_FALSE(isRibEoRReceived());
+
+  updateCacheAndNotifyRib({NexthopStatus({.ip = vtep}, true, 100)});
   EXPECT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
   EXPECT_TRUE(isRibEoRReceived());
+}
+
+/*
+ * An unresolved VTEP removes its controller route from best-path selection and
+ * from the tenant VRF FIB. The path stays in the RIB, and the route returns
+ * when the VTEP resolves. Without BGP in VRF, nothing reaches RIB-out.
+ */
+TEST_F(RibNexthopTrackingFixture, UnresolvedVtepRemovesControllerRoute) {
+  const auto prefix = folly::IPAddress::createNetwork("2001:db8:100::/64");
+  const folly::IPAddress vtep("2001:db8:200::1");
+  const BgpPeerId controllerPeer{
+      kVrfControllerPeerInfo.addr, kVrfControllerPeerInfo.routerId};
+  TControllerVxlanRoute route;
+  route.prefix() = network::toIPPrefix(prefix);
+  route.remoteVtep() = network::toBinaryAddress(vtep);
+  route.nextHopVrfId() = fboss::kDefaultVrf;
+  TControllerRouteDelta delta;
+  delta.version() = 1;
+  delta.upserts()->push_back(route);
+  auto setVtepResolved = [&](bool resolved) {
+    updateCacheAndNotifyRib(
+        {resolved ? NexthopStatus({.ip = vtep}, true, 100)
+                  : NexthopStatus({.ip = vtep}, false)});
+  };
+
+  setNexthopTrackingFeatureFlag(true);
+  rib_->setFibBatchTime(milliseconds(2));
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    fib_->setFibProgrammedMessageHandler([this](const auto& message) {
+      rib_->handleFibProgrammedMessage(message);
+    });
+  });
+  setVtepResolved(true);
+  auto fibFuture = fib_->getFibProgramFuture();
+  sendInitialPathComputation();
+  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+
+  EXPECT_CALL(
+      *fib_,
+      updateControllerVxlanRoute(
+          prefix, _, _, fboss::kDefaultVrf, kTenantVrf, _))
+      .Times(2);
+  fibFuture = fib_->getFibProgramFuture();
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    rib_->createVrf(kTenantVrf);
+    rib_->applyControllerRouteDelta(kTenantVrf, delta);
+  });
+  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+  // Only default VRF messages are queued. Drop them.
+  while (ribOutQ_.size() > 0) {
+    folly::coro::blockingWait(ribOutQ_.pop());
+  }
+
+  EXPECT_CALL(*fib_, updateUnicastRoute_(Eq(prefix), IsNull(), _, _, _, _));
+  fibFuture = fib_->getFibProgramFuture();
+  setVtepResolved(false);
+  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    const auto& entry = rib_->findVrf(kTenantVrf)->ribEntries().at(prefix);
+    EXPECT_EQ(nullptr, entry.getBestPath());
+    EXPECT_NE(nullptr, entry.getRouteInfo(controllerPeer, kDefaultPathID));
+    EXPECT_EQ(1, entry.getInactivePathCnt());
+  });
+  EXPECT_EQ(0, ribOutQ_.size());
+
+  fibFuture = fib_->getFibProgramFuture();
+  setVtepResolved(true);
+  ASSERT_TRUE(std::move(fibFuture).wait(std::chrono::seconds(10)).isReady());
+  rib_->getEventBase().runInEventBaseThreadAndWait([&] {
+    const auto& entry = rib_->findVrf(kTenantVrf)->ribEntries().at(prefix);
+    EXPECT_EQ(
+        entry.getRouteInfo(controllerPeer, kDefaultPathID),
+        entry.getBestPath());
+  });
+  EXPECT_EQ(0, ribOutQ_.size());
 }
 
 TEST_F(RibNexthopTrackingFixture, RibInAnnouncementWithNexthopTracking) {

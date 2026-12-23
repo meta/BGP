@@ -312,9 +312,18 @@ bool RouteInfo::unlinkFromNexthopInfo() noexcept {
   return nexthopInfo_->unlinkRouteInfo(*this);
 }
 
+namespace {
+/*
+ * Local routes do not require nexthop resolution. Controller routes use the
+ * local peer address too, but they follow their VTEP like received routes.
+ */
+bool skipsNexthopResolution(const RouteInfo& route) {
+  return route.getIsRouteLocal() && route.peer != kVrfControllerPeerInfo;
+}
+} // namespace
+
 bool RouteInfo::isNexthopReachable() const {
-  // Local routes do not require nexthop resolution.
-  if (getIsRouteLocal()) {
+  if (skipsNexthopResolution(*this)) {
     return true;
   }
   return nexthopInfo_ != nullptr && nexthopInfo_->isReachable();
@@ -325,8 +334,7 @@ bool RouteInfo::hasIgpCost() const {
 }
 
 bool RouteInfo::isResolvedForSelection() const {
-  // Local routes are always considered resolved
-  if (getIsRouteLocal()) {
+  if (skipsNexthopResolution(*this)) {
     return true;
   }
   return nexthopInfo_ != nullptr && nexthopInfo_->isResolvedForSelection();

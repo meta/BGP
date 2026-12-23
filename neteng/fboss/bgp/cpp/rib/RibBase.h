@@ -748,7 +748,7 @@ class RibBase : public BgpModuleBase, public MonitoredModule {
 
   static void bestPathSelection(
       RibEntry& entry,
-      std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
+      const std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
       const std::unique_ptr<RouteInfoSelector>& bestpathSelector) noexcept;
 
   static WeightedNexthopMap buildAndNormalizeWeightedNexthops(

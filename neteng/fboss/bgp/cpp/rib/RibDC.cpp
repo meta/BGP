@@ -1714,9 +1714,10 @@ std::pair<bool, bool> RibDC::selectBestPath(
     mp = multiPathSelection(entry, routes, multipathSelector);
   }
 
-  // Best-path selection filters the next-hop candidates by forwarding type.
+  // Best-path selection filters the next-hop candidates by routing source.
   // Calculate aggregate weights and topology from the filtered set.
   bestPathSelection(entry, mp.selectedPaths, bestpathSelector);
+  filterCandidatesByRoutingSource(entry, mp.selectedPaths);
 
   accumulateAggregateWeightsAndTopoInfo(
       entry, mp, input.oldNexthopAndTopoInfo, quantizer);
@@ -2062,6 +2063,17 @@ std::vector<TPartiallyDrainedPrefix> RibDC::getPartiallyDrainedPrefixes(
     result.emplace_back(buildPartialDrainPrefixEntry(prefix, ribEntry));
   }
   return result;
+}
+
+void RibDC::filterCandidatesByRoutingSource(
+    const RibEntry& entry,
+    std::vector<std::shared_ptr<RouteInfo>>& selectedPaths) noexcept {
+  if (selectedPaths.size() > 1 && entry.bestpath_->getIsRouteLocal()) {
+    const bool controllerBest = entry.bestpath_->peer == kVrfControllerPeerInfo;
+    std::erase_if(selectedPaths, [controllerBest](const auto& path) {
+      return (path->peer == kVrfControllerPeerInfo) != controllerBest;
+    });
+  }
 }
 
 RibVrf& RibDC::getVrfForRouteApi(VrfId vrfId, std::string_view operation) {

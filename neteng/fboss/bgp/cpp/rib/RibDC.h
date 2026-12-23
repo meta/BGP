@@ -434,6 +434,15 @@ class RibDC : public RibBase {
       const folly::CIDRNetwork& prefix,
       const TinyPeerInfo& source);
 
+  /*
+   * The best path selects the routing source for the entire next-hop set.
+   * Keep only candidates from the same source as the local best path.
+   * A single candidate already has that source.
+   */
+  static void filterCandidatesByRoutingSource(
+      const RibEntry& entry,
+      std::vector<std::shared_ptr<RouteInfo>>& selectedPaths) noexcept;
+
   // Whether path selection policy (CPS) changes re-evaluate the VRF.
   static bool isVrfCPSCapable(VrfId vrfId) noexcept {
     return vrfId == fboss::kDefaultVrf;

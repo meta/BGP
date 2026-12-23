@@ -1654,21 +1654,12 @@ void RibBase::accumulateAggregateWeightsAndTopoInfo(
 
 void RibBase::bestPathSelection(
     RibEntry& entry,
-    std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
+    const std::vector<std::shared_ptr<RouteInfo>>& selectedPaths,
     const std::unique_ptr<RouteInfoSelector>& bestpathSelector) noexcept {
   auto bestpath = bestpathSelector->selectRoutes(selectedPaths);
   CHECK(!bestpath.empty());
   entry.bestpath_ = bestpath[0];
   entry.installToFib_ = bestpath[0]->installToFib;
-  // The best path selects the forwarding type for the entire next-hop set.
-  // Keep only candidates that use the same type as the local best path.
-  // A single candidate already uses that type.
-  if (selectedPaths.size() > 1 && entry.bestpath_->getIsRouteLocal()) {
-    const bool controllerBest = entry.bestpath_->peer == kVrfControllerPeerInfo;
-    std::erase_if(selectedPaths, [controllerBest](const auto& path) {
-      return (path->peer == kVrfControllerPeerInfo) != controllerBest;
-    });
-  }
 }
 
 WeightedNexthopMap RibBase::buildAndNormalizeWeightedNexthops(

@@ -67,7 +67,8 @@ class HealthValidator {
    * methods that use runInEventBaseThreadAndWait() which would
    * deadlock if called from the owning event base.
    */
-  folly::coro::Task<neteng::fboss::bgp::thrift::THealthReport> generateReport();
+  folly::coro::movable_task<neteng::fboss::bgp::thrift::THealthReport>
+  generateReport();
 
   /*
    * Build the per-peer prefix-limit drop health result from a set of sessions.
@@ -107,8 +108,8 @@ class HealthValidator {
   TModuleHealthReport checkGlobalTaskThread();
   TModuleHealthReport checkGlobalConvergence();
   TModuleHealthReport checkSessionManager();
-  folly::coro::Task<TModuleHealthReport> checkPeerManager();
-  folly::coro::Task<TModuleHealthReport> checkRib();
+  folly::coro::movable_task<TModuleHealthReport> checkPeerManager();
+  folly::coro::movable_task<TModuleHealthReport> checkRib();
   /* Virtual: BB override consults its NetlinkWrapper. Base returns
    * SKIPPED when NHT is disabled in config, FAIL when NHT is enabled
    * but the platform does not provide a NetlinkWrapper. */

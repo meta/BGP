@@ -215,7 +215,7 @@ void FiberManagerFixture::chunkSendAndValidate(
          updateCount,
          notificationCount,
          eorCount,
-         routeRefreshCount]() -> folly::coro::Task<void> {
+         routeRefreshCount]() -> folly::coro::movable_task<void> {
           // record the statistics of the message
           uint32_t openCnt{0};
           uint32_t updateCnt{0};
@@ -323,7 +323,7 @@ DrainResult runParserUnderBackpressure(
 
     // Consumer coroutine: drain until the stop signal, recording deliveries.
     auto coro = folly::coro::co_invoke(
-        [&rcvdQueue, &result]() -> folly::coro::Task<void> {
+        [&rcvdQueue, &result]() -> folly::coro::movable_task<void> {
           while (true) {
             auto popped = co_await co_awaitTry(rcvdQueue.pop());
             if (popped.hasException() || !popped->has_value()) {
@@ -444,8 +444,8 @@ TEST_F(FiberManagerFixture, VerifyNegotiatedAsSizeIsUsed) {
     }
     {
       // the task to consume parser messages
-      auto coro =
-          folly::coro::co_invoke([&rcvdQueue]() -> folly::coro::Task<void> {
+      auto coro = folly::coro::co_invoke(
+          [&rcvdQueue]() -> folly::coro::movable_task<void> {
             uint32_t openCnt{0};
             uint32_t updateCnt{0};
             uint32_t notifCnt{0};

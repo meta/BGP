@@ -37,7 +37,7 @@ class CoroQueue {
   struct QueueClosed {};
 
   template <typename T>
-  folly::coro::Task<folly::Expected<size_t, QueueClosed>> push(
+  folly::coro::movable_task<folly::Expected<size_t, QueueClosed>> push(
       T&& data) noexcept {
     std::optional<std::reference_wrapper<folly::coro::Baton>> baton;
     size_t size;
@@ -60,22 +60,22 @@ class CoroQueue {
     co_return size;
   }
 
-  folly::coro::Task<bool> empty() noexcept {
+  folly::coro::movable_task<bool> empty() noexcept {
     std::unique_lock<folly::coro::Mutex> lock{co_await mutex_.co_scoped_lock()};
     co_return queue_.empty();
   }
 
-  folly::coro::Task<bool> closed() const noexcept {
+  folly::coro::movable_task<bool> closed() const noexcept {
     std::unique_lock<folly::coro::Mutex> lock{co_await mutex_.co_scoped_lock()};
     co_return closed_;
   }
 
-  folly::coro::Task<size_t> size() const noexcept {
+  folly::coro::movable_task<size_t> size() const noexcept {
     std::unique_lock<folly::coro::Mutex> lock{co_await mutex_.co_scoped_lock()};
     co_return queue_.size();
   }
 
-  folly::coro::Task<folly::Expected<std::optional<ElemT>, QueueClosed>>
+  folly::coro::movable_task<folly::Expected<std::optional<ElemT>, QueueClosed>>
   try_pop() noexcept(std::is_nothrow_move_constructible<ElemT>::value) {
     std::unique_lock<folly::coro::Mutex> lock{co_await mutex_.co_scoped_lock()};
     if (closed_ && queue_.empty()) {
@@ -89,7 +89,7 @@ class CoroQueue {
     co_return front;
   }
 
-  folly::coro::Task<folly::Expected<ElemT, QueueClosed>>
+  folly::coro::movable_task<folly::Expected<ElemT, QueueClosed>>
   wait_and_pop() noexcept(std::is_nothrow_move_constructible<ElemT>::value) {
     co_await mutex_.co_lock();
     // spin & sleep, waiting until queue is not empty
@@ -112,7 +112,7 @@ class CoroQueue {
     co_return front;
   }
 
-  folly::coro::Task<folly::Expected<std::queue<ElemT>, QueueClosed>>
+  folly::coro::movable_task<folly::Expected<std::queue<ElemT>, QueueClosed>>
   wait_and_pop_all() noexcept(
       std::is_nothrow_move_constructible<ElemT>::value) {
     co_await mutex_.co_lock();
@@ -137,7 +137,7 @@ class CoroQueue {
   }
 
   // closing still means some data may remain in queue
-  folly::coro::Task<void> close() {
+  folly::coro::movable_task<void> close() {
     std::vector<std::reference_wrapper<folly::coro::Baton>> waiters;
     {
       std::unique_lock<folly::coro::Mutex> lock{

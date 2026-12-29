@@ -2379,12 +2379,12 @@ FiberBgpPeerManager::getAllPeerDisplayInfos() {
   return allPeersInfo;
 }
 
-folly::coro::Task<void> FiberBgpPeerManager::co_clearSocketCounters(
+folly::coro::movable_task<void> FiberBgpPeerManager::co_clearSocketCounters(
     const std::vector<folly::IPAddress>& peers) {
   const bool clearAll = peers.empty();
   const folly::F14FastSet<folly::IPAddress> filter(peers.begin(), peers.end());
   co_await co_withExecutor(
-      &evb_, [this, clearAll, filter]() -> folly::coro::Task<void> {
+      &evb_, [this, clearAll, filter]() -> folly::coro::movable_task<void> {
         for (const auto& [peerAddr, peerInfo] : allPeers_) {
           if (!clearAll && !filter.contains(peerAddr)) {
             continue;
@@ -2440,7 +2440,8 @@ void FiberBgpPeerManager::scheduleDeleteTerminatedSession(
   }
 }
 
-folly::coro::Task<void> FiberBgpPeerManager::deleteTerminatedSessionTask(
+folly::coro::movable_task<void>
+FiberBgpPeerManager::deleteTerminatedSessionTask(
     BgpPeerId peerId,
     uint64_t terminatedVersion,
     uint32_t expectedRemoteAs) noexcept {

@@ -474,7 +474,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * peers. Hops onto the PeerManager evb itself, so thrift-handler callers on
    * other threads can co_await it without blocking. Does not touch live prefix
    * gauges. */
-  folly::coro::Task<void> co_clearCounters(
+  folly::coro::movable_task<void> co_clearCounters(
       const std::vector<folly::IPAddress>& peers);
 
   /* Get hold timer information on all peers. */
@@ -572,7 +572,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @param peerConfigs: Vector of peer configurations to add
    * @return folly::Expected with Unit on success, or ErrorCode on first failure
    */
-  folly::coro::Task<folly::Expected<
+  folly::coro::movable_task<folly::Expected<
       folly::Unit,
       nettools::bgplib::FiberBgpPeerManager::ErrorCode>>
   addPeers(const std::vector<std::shared_ptr<BgpPeerConfig>>& peerConfigs);
@@ -585,7 +585,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @param peerAddrs: Vector of peer IP addresses to remove
    * @return folly::Expected with Unit on success, or ErrorCode on first failure
    */
-  folly::coro::Task<folly::Expected<
+  folly::coro::movable_task<folly::Expected<
       folly::Unit,
       nettools::bgplib::FiberBgpPeerManager::ErrorCode>>
   delPeers(const std::vector<folly::IPAddress>& peerAddrs);
@@ -851,7 +851,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * Coroutine to handle RibDumpReq. Pass-by-value is deliberate, to prevent a
    * use-after-free.
    */
-  folly::coro::Task<void> processRibDumpReqCoro(RibDumpReq ribDumpReq);
+  folly::coro::movable_task<void> processRibDumpReqCoro(RibDumpReq ribDumpReq);
 
  private:
   /*
@@ -859,8 +859,8 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    */
   friend class SubscriberStreamTeardown;
 
-  folly::coro::Task<void> updatePeerCounters();
-  folly::coro::Task<void> co_updateRswSlbInRejectionCounter();
+  folly::coro::movable_task<void> updatePeerCounters();
+  folly::coro::movable_task<void> co_updateRswSlbInRejectionCounter();
 
   std::shared_ptr<folly::coro::Baton> testOnlyPolicyUpdateProcessingEntered_;
   std::shared_ptr<folly::coro::Baton> testOnlyPolicyUpdateProcessingRelease_;
@@ -878,7 +878,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @param cause: Reason for triggering re-evaluation and
    * pausing/resuming best-path computation and Fib programming
    */
-  folly::coro::Task<void> startAdjRibReEvaluationRoutine(
+  folly::coro::movable_task<void> startAdjRibReEvaluationRoutine(
       RibPauseResumeCause cause);
 
   /**
@@ -890,7 +890,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @param cause: The cause for re-evaluation
    * @param policyUpdate: Whether this is a policy update operation
    */
-  folly::coro::Task<void> processAdjRibReEvaluationTask(
+  folly::coro::movable_task<void> processAdjRibReEvaluationTask(
       std::shared_ptr<AdjRib> adjRib,
       RibPauseResumeCause cause,
       bool policyUpdate);
@@ -903,7 +903,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * change
    * @param egressAffectedCount: Number of peers affected by egress policy
    */
-  folly::coro::Task<void> processIngressAndEgressRouteFilterUpdate(
+  folly::coro::movable_task<void> processIngressAndEgressRouteFilterUpdate(
       size_t ingressAffectedCount,
       size_t egressAffectedCount);
 
@@ -921,7 +921,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * key changed, and moves/splits per-peer override peers into the group
    * matching their new key, scheduling the necessary group/detached RIB walks.
    */
-  folly::coro::Task<void> processUpdateGroupsEgressPolicyReevaluation();
+  folly::coro::movable_task<void> processUpdateGroupsEgressPolicyReevaluation();
 
   /*
    * Orchestrate group-level + detached peer egress policy re-evaluation.
@@ -939,15 +939,15 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * Helper coroutine to process RibDumpReq for a specific peer during egress
    * policy update (non-update-group path).
    */
-  folly::coro::Task<void> processRibDumpReqForEgressPolicyUpdate(
+  folly::coro::movable_task<void> processRibDumpReqForEgressPolicyUpdate(
       const nettools::bgplib::BgpPeerId& peerId,
       std::shared_ptr<AdjRib> adjRib);
 
   // Coroutine to periodically evict all stale entries from policy cache
-  folly::coro::Task<void> startPeriodicPolicyCacheEvictionRoutine();
+  folly::coro::movable_task<void> startPeriodicPolicyCacheEvictionRoutine();
 
   // Coroutine to periodically update peer counter
-  folly::coro::Task<void> startPeriodicUpdatePeerCountersRoutine();
+  folly::coro::movable_task<void> startPeriodicUpdatePeerCountersRoutine();
 
   /**
    * @brief Determine if this is a dynamic peer.
@@ -961,12 +961,12 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
   bool isDynamicVipPeer(const folly::IPAddress& peerAddr, uint32_t remoteAs);
 
   // process observable event received from adj rib notify queue
-  folly::coro::Task<void> processAdjRibMsgLoop() noexcept;
-  virtual folly::coro::Task<void> processAdjRibEvent(
+  folly::coro::movable_task<void> processAdjRibMsgLoop() noexcept;
+  virtual folly::coro::movable_task<void> processAdjRibEvent(
       AdjRib::ObservableMessageT&& evt) noexcept;
 
   // process Rib message and send to target AdjRibs
-  folly::coro::Task<void> processRibOutMsgLoop() noexcept;
+  folly::coro::movable_task<void> processRibOutMsgLoop() noexcept;
 
   /**
    * @brief The stream body of the bounded mode. It pops the bounded egress
@@ -1008,7 +1008,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @brief Periodic task that samples the stream subscriber counters. It has
    *        its own task, so a slow publish tick cannot delay a sample.
    */
-  folly::coro::Task<void> reportStreamSubscriberStatsRoutine();
+  folly::coro::movable_task<void> reportStreamSubscriberStatsRoutine();
 
   /**
    * @brief Reports the queue depth and the block transitions of the bounded
@@ -1020,21 +1020,22 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * coro task to process neighbor event from FSDB
    * Bring down session if no arp/ndp entry resolution
    */
-  folly::coro::Task<void> processNeighborRouteChangeLoop() noexcept;
+  folly::coro::movable_task<void> processNeighborRouteChangeLoop() noexcept;
 
   /*
    * Handlers for different NeighborWatcherMessages
    * received in processNeighborRouteChangeLoop.
    */
-  virtual folly::coro::Task<void> handleNeighborEventMsg(
+  virtual folly::coro::movable_task<void> handleNeighborEventMsg(
       const NeighborEventMsg& msg) noexcept;
-  virtual folly::coro::Task<void> handleNeighborReachabilityMsg() noexcept;
+  virtual folly::coro::movable_task<void>
+  handleNeighborReachabilityMsg() noexcept;
 
   // Coroutine to process peer events from session manager's notify queue
-  folly::coro::Task<void> processPeerEventLoop() noexcept;
+  folly::coro::movable_task<void> processPeerEventLoop() noexcept;
 
   // Wait for session termination baton (coroutine version)
-  folly::coro::Task<void> waitForSessionTerminateBaton(
+  folly::coro::movable_task<void> waitForSessionTerminateBaton(
       const nettools::bgplib::BgpPeerId& peerId) noexcept;
 
   /*
@@ -1042,16 +1043,16 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * Waits for AdjRib message loops to exit, then erases all per-peer state.
    * Must be co_awaited from delPeers before returning SUCCESS.
    */
-  folly::coro::Task<void> cleanupPeerState(
+  folly::coro::movable_task<void> cleanupPeerState(
       const nettools::bgplib::BgpPeerId& peerId,
       const folly::IPAddress& peerAddr) noexcept;
 
   // Process session established state event for peerAddr (coroutine version)
-  folly::coro::Task<void> sessionEstablished(
+  folly::coro::movable_task<void> sessionEstablished(
       nettools::bgplib::FiberBgpPeer::ObservableStateT stateEvt) noexcept;
 
   // Process session terminated state event for peerAddr.
-  folly::coro::Task<void> sessionTerminated(
+  folly::coro::movable_task<void> sessionTerminated(
       const nettools::bgplib::FiberBgpPeer::ObservableStateT&
           stateEvt) noexcept;
 
@@ -1162,7 +1163,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * rather than a void entry point because it awaits each half's
    * re-evaluation inline; callers schedule it on asyncScope_.
    */
-  folly::coro::Task<void> updateIngressEgressPolicyNamesForUpdateGroups(
+  folly::coro::movable_task<void> updateIngressEgressPolicyNamesForUpdateGroups(
       std::unique_ptr<PeerToPolicyMap> peerToPolicyNames);
 
   // Read saved GR state; loaded is false if invalid.
@@ -1218,7 +1219,7 @@ class PeerManagerBase : public BgpModuleBase, public MonitoredModule {
    * @brief: Schedule periodic evict from deduplicators coroutine on
    * CancellableAsyncScope.
    */
-  folly::coro::Task<void> periodicEvictFromDeduplicatorLoop() noexcept;
+  folly::coro::movable_task<void> periodicEvictFromDeduplicatorLoop() noexcept;
 
   folly::IPAddress streamPeerAddr_;
 

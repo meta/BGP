@@ -811,7 +811,8 @@ void FiberBgpPeer::resetHoldTimer() noexcept {
   peeringState_.lastResetHoldTimer = getCurrentTimeMs();
 }
 
-folly::coro::Task<void> FiberBgpPeer::processIngressBgpMessageLoop() noexcept {
+folly::coro::movable_task<void>
+FiberBgpPeer::processIngressBgpMessageLoop() noexcept {
   XLOGF(
       INFO,
       "Starting ingress BGP message processing coro task for {}",
@@ -819,18 +820,18 @@ folly::coro::Task<void> FiberBgpPeer::processIngressBgpMessageLoop() noexcept {
 
   // We cannot do static -- "this" varies from peer to peer
   auto overload = folly::overload(
-      [this](const BgpOpenMsg& msg) -> folly::coro::Task<void> {
+      [this](const BgpOpenMsg& msg) -> folly::coro::movable_task<void> {
         processOpenMsg(msg);
         bgp::PeerStats::addPeerMessagesRecvOpen(peerIdOdsStr_);
         ++peeringState_.rxMsgs.open;
         co_return;
       },
       [this](std::shared_ptr<const BgpUpdate2> const& msg)
-          -> folly::coro::Task<void> {
+          -> folly::coro::movable_task<void> {
         co_await processBgpUpdateMsg(msg);
         ++peeringState_.rxMsgs.update;
       },
-      [](const UpdateDescriptor& msg) -> folly::coro::Task<void> {
+      [](const UpdateDescriptor& msg) -> folly::coro::movable_task<void> {
         /*
          * UpdateDescriptor is handled on egress path, not ingress
          * If received on ingress, it's an internal error
@@ -840,28 +841,28 @@ folly::coro::Task<void> FiberBgpPeer::processIngressBgpMessageLoop() noexcept {
             "Received UpdateDescriptor on ingress path - should not happen");
         co_return;
       },
-      [this](const BgpKeepAlive&) -> folly::coro::Task<void> {
+      [this](const BgpKeepAlive&) -> folly::coro::movable_task<void> {
         processKeepAliveMsg();
         bgp::PeerStats::addPeerMessagesRecvKeepAlive(peerIdOdsStr_);
         ++peeringState_.rxMsgs.keepAlive;
         co_return;
       },
-      [this](const BgpEndOfRib& msg) -> folly::coro::Task<void> {
+      [this](const BgpEndOfRib& msg) -> folly::coro::movable_task<void> {
         co_await processBgpEndOfRibMsg(msg);
         ++peeringState_.rxMsgs.endOfRib;
       },
-      [this](const BgpNotification& msg) -> folly::coro::Task<void> {
+      [this](const BgpNotification& msg) -> folly::coro::movable_task<void> {
         processBgpNotificationMsg(msg);
         bgp::PeerStats::addPeerMessagesRecvNotification(peerIdOdsStr_);
         ++peeringState_.rxMsgs.notification;
         co_return;
       },
-      [this](const BgpRouteRefresh& msg) -> folly::coro::Task<void> {
+      [this](const BgpRouteRefresh& msg) -> folly::coro::movable_task<void> {
         co_await processBgpRouteRefreshMsg(msg);
         bgp::PeerStats::addPeerMessagesRecvRouteRefresh(peerIdOdsStr_);
         ++peeringState_.rxMsgs.routeRefresh;
       },
-      [this](const FiberSocketError& msg) -> folly::coro::Task<void> {
+      [this](const FiberSocketError& msg) -> folly::coro::movable_task<void> {
         processBgpSocketErrorMsg(msg);
         co_return;
       });
@@ -904,7 +905,7 @@ folly::coro::Task<void> FiberBgpPeer::processIngressBgpMessageLoop() noexcept {
       getRemotePeerAddrWithDescription());
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 FiberBgpPeer::processEgressBgpMessageLoopWithBackpressure() noexcept {
   XLOGF(
       INFO,
@@ -961,7 +962,8 @@ FiberBgpPeer::processEgressBgpMessageLoopWithBackpressure() noexcept {
       getRemotePeerAddrWithDescription());
 }
 
-folly::coro::Task<void> FiberBgpPeer::processEgressBgpMessageLoop() noexcept {
+folly::coro::movable_task<void>
+FiberBgpPeer::processEgressBgpMessageLoop() noexcept {
   XLOGF(
       INFO,
       "Starting egress BGP message processing coro task for {}",
@@ -1229,7 +1231,7 @@ void FiberBgpPeer::processKeepAliveMsg() {
   }
 }
 
-folly::coro::Task<void> FiberBgpPeer::processBgpUpdateMsg(
+folly::coro::movable_task<void> FiberBgpPeer::processBgpUpdateMsg(
     std::shared_ptr<const BgpUpdate2> const& msg) {
   if (oqueue_) {
     co_await oqueue_->push(msg);
@@ -1239,7 +1241,7 @@ folly::coro::Task<void> FiberBgpPeer::processBgpUpdateMsg(
   co_return;
 }
 
-folly::coro::Task<void> FiberBgpPeer::processBgpEndOfRibMsg(
+folly::coro::movable_task<void> FiberBgpPeer::processBgpEndOfRibMsg(
     const BgpEndOfRib& msg) {
   if (oqueue_) {
     co_await oqueue_->push(msg);
@@ -1264,7 +1266,7 @@ void FiberBgpPeer::processBgpNotificationMsg(const BgpNotification& msg) {
   }
 }
 
-folly::coro::Task<void> FiberBgpPeer::processBgpRouteRefreshMsg(
+folly::coro::movable_task<void> FiberBgpPeer::processBgpRouteRefreshMsg(
     const BgpRouteRefresh& msg) {
   if (oqueue_) {
     co_await oqueue_->push(msg);

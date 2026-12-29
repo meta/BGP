@@ -42,7 +42,7 @@ class MPMCQueue {
   }
 
   // cancellable async pop
-  folly::coro::Task<T> pop() {
+  folly::coro::movable_task<T> pop() {
     folly::Try<void> result = co_await folly::coro::co_awaitTry(sem_.co_wait());
     if (result.hasException()) {
       // this happens when it got cancelled

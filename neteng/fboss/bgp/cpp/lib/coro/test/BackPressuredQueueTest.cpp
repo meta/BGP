@@ -104,7 +104,7 @@ TEST(BackPressuredQueueTest, PushTest) {
   // Create a queue with capacity 10
   BackPressuredQueue<int> queue(10);
 
-  auto producer = [&queue]() -> folly::coro::Task<void> {
+  auto producer = [&queue]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; i++) {
       XLOGF(DBG1, "Pushing: {}", i);
       auto item = i; // to be moved
@@ -136,7 +136,7 @@ TEST(BackPressuredQueueTest, PushExceptionTest) {
   // Request cancellation BEFORE starting the push task
   cancellationSource.requestCancellation();
 
-  auto cancellableTask = [&]() -> folly::coro::Task<void> {
+  auto cancellableTask = [&]() -> folly::coro::movable_task<void> {
     co_await folly::coro::co_withCancellation(
         cancellationSource.getToken(), queue.push(99));
   };
@@ -161,7 +161,7 @@ TEST(BackPressuredQueueTest, NonCancellablePushTest) {
   // Create a queue with capacity 10
   BackPressuredQueue<int> queue(10);
 
-  auto producer = [&queue]() -> folly::coro::Task<void> {
+  auto producer = [&queue]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; i++) {
       XLOGF(DBG1, "Pushing: {}", i);
       auto item = i; // to be moved
@@ -197,7 +197,7 @@ TEST(BackPressuredQueueTest, NonCancellablePushNoExceptionTest) {
    * two coros: one that does the push (which will block) and one that pops
    * from the queue to unblock the push
    */
-  auto nonCancellableTask = [&]() -> folly::coro::Task<void> {
+  auto nonCancellableTask = [&]() -> folly::coro::movable_task<void> {
     try {
       co_await folly::coro::co_withCancellation(
           cancellationSource.getToken(), queue.nonCancellablePush(99));
@@ -207,7 +207,7 @@ TEST(BackPressuredQueueTest, NonCancellablePushNoExceptionTest) {
     }
   };
 
-  auto popTask = [&]() -> folly::coro::Task<void> {
+  auto popTask = [&]() -> folly::coro::movable_task<void> {
     // Pop to unblock the noncancellable push
     co_await queue.pop();
   };
@@ -290,7 +290,7 @@ TEST(BackPressuredQueueTest, PopTest) {
   EXPECT_EQ(queue.size(), 5);
 
   // Now test the pop function on the main thread
-  auto consumer = [&queue]() -> folly::coro::Task<void> {
+  auto consumer = [&queue]() -> folly::coro::movable_task<void> {
     for (int i = 0; i < 5; i++) {
       int value = co_await queue.pop();
       XLOGF(DBG1, "Popped: {}", value);
@@ -317,7 +317,7 @@ TEST(BackPressuredQueueTest, PopExceptionTest) {
   // Request cancellation BEFORE starting the push task
   cancellationSource.requestCancellation();
 
-  auto cancellableTask = [&]() -> folly::coro::Task<void> {
+  auto cancellableTask = [&]() -> folly::coro::movable_task<void> {
     co_await folly::coro::co_withCancellation(
         cancellationSource.getToken(), queue.pop());
   };
@@ -385,7 +385,7 @@ TEST(BackPressuredQueueTest, CloseTest) {
   constexpr int kNumProducers = 3;
   std::atomic<int> completedPushes{0};
 
-  auto blockedProducer = [&](int value) -> folly::coro::Task<void> {
+  auto blockedProducer = [&](int value) -> folly::coro::movable_task<void> {
     co_await queue.push(std::move(value));
     completedPushes++;
   };
@@ -538,7 +538,7 @@ TEST(BackPressuredQueueTest, CloseReopenTest) {
 
   std::atomic<int> completedPushes{0};
 
-  auto blockedProducer = [&](int value) -> folly::coro::Task<void> {
+  auto blockedProducer = [&](int value) -> folly::coro::movable_task<void> {
     co_await queue.push(std::move(value));
     completedPushes++;
   };
@@ -698,7 +698,7 @@ class BackPressureTestFixture : public ::testing::Test {
    * full
    */
   auto createProducer() {
-    return [this]() -> folly::coro::Task<void> {
+    return [this]() -> folly::coro::movable_task<void> {
       for (int i = 0; i < kNumItems; i++) {
         XLOGF(DBG1, "Pushing: {}", i);
         auto item = i;
@@ -715,7 +715,7 @@ class BackPressureTestFixture : public ::testing::Test {
 
   // Create non-cancellable producer coroutine that uses nonCancellablePush
   auto createNonCancellableProducer() {
-    return [this]() -> folly::coro::Task<void> {
+    return [this]() -> folly::coro::movable_task<void> {
       for (int i = 0; i < kNumItems; i++) {
         XLOGF(DBG1, "Pushing: {}", i);
         auto item = i;
@@ -749,7 +749,7 @@ class BackPressureTestFixture : public ::testing::Test {
 
   // Create consumer coroutine that pops items and verifies values
   auto createConsumer() {
-    return [this]() -> folly::coro::Task<void> {
+    return [this]() -> folly::coro::movable_task<void> {
       for (int i = 0; i < kNumItems; i++) {
         if (i < 3) {
           // Wait for producer to fill the queue

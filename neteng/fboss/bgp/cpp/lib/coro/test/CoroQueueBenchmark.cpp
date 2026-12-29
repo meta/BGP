@@ -25,7 +25,7 @@ using namespace facebook::nettools::bgplib;
 
 using QueueItemType = unsigned int;
 
-folly::coro::Task<void> BM_CoroQueue_MPMC_Async(
+folly::coro::movable_task<void> BM_CoroQueue_MPMC_Async(
     uint32_t iters,
     uint32_t nProducers,
     uint32_t nConsumers,
@@ -34,11 +34,11 @@ folly::coro::Task<void> BM_CoroQueue_MPMC_Async(
   folly::BenchmarkSuspender suspender;
 
   auto enqueueOp = [](auto& queue,
-                      QueueItemType&& item) -> folly::coro::Task<void> {
+                      QueueItemType&& item) -> folly::coro::movable_task<void> {
     co_await queue.push(std::move(item));
   };
 
-  auto dequeueOp = [](auto& queue) -> folly::coro::Task<void> {
+  auto dequeueOp = [](auto& queue) -> folly::coro::movable_task<void> {
     co_await queue.wait_and_pop();
   };
 

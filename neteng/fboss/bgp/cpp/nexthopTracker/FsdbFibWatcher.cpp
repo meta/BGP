@@ -292,7 +292,7 @@ void FsdbFibWatcher::stop() noexcept {
    */
 }
 
-folly::coro::Task<void> FsdbFibWatcher::co_updateCacheAndPushToRib(
+folly::coro::movable_task<void> FsdbFibWatcher::co_updateCacheAndPushToRib(
     const std::vector<NexthopStatus>& updates) {
   auto statuses = nexthopCache_->addOrUpdateNextHopStatus(updates);
   if (!statuses.empty()) {
@@ -301,7 +301,7 @@ folly::coro::Task<void> FsdbFibWatcher::co_updateCacheAndPushToRib(
   }
 }
 
-folly::coro::Task<void> FsdbFibWatcher::co_markNeedsReconcile() {
+folly::coro::movable_task<void> FsdbFibWatcher::co_markNeedsReconcile() {
   /*
    * Arm a full reconcile against the next snapshot instead of eagerly clearing
    * reachable state. co_processFibUpdate then diffs every subscribed prefix's
@@ -585,7 +585,7 @@ void emitReachabilityUpdate(
 }
 } // namespace
 
-folly::coro::Task<void> FsdbFibWatcher::co_processFibUpdate(
+folly::coro::movable_task<void> FsdbFibWatcher::co_processFibUpdate(
     fboss::fsdb::FsdbCowStateSubManager::SubUpdate update) {
   /**
    * Two update modes:

@@ -130,7 +130,7 @@ class FsdbFibWatcher : public std::enable_shared_from_this<FsdbFibWatcher> {
    * (co_markNeedsReconcile), the next update reconciles against the full
    * snapshot, pushing only reachability deltas.
    **/
-  folly::coro::Task<void> co_processFibUpdate(
+  folly::coro::movable_task<void> co_processFibUpdate(
       fboss::fsdb::FsdbCowStateSubManager::SubUpdate update);
 
   /**
@@ -141,7 +141,7 @@ class FsdbFibWatcher : public std::enable_shared_from_this<FsdbFibWatcher> {
    * transiently marked unreachable — an FSDB restart under a live bgpd does
    * not churn/withdraw their routes.
    **/
-  folly::coro::Task<void> co_markNeedsReconcile();
+  folly::coro::movable_task<void> co_markNeedsReconcile();
 
   /**
    * Look up the IGP cost for a FIB route node.
@@ -167,7 +167,7 @@ class FsdbFibWatcher : public std::enable_shared_from_this<FsdbFibWatcher> {
   /**
    * Update nexthop cache and push changed statuses to ribInQ.
    **/
-  folly::coro::Task<void> co_updateCacheAndPushToRib(
+  folly::coro::movable_task<void> co_updateCacheAndPushToRib(
       const std::vector<NexthopStatus>& updates);
 
   /*

@@ -572,7 +572,8 @@ void PeerManagerVrf::processRibDumpReq(
  *
  * This coroutine is ONLY executed when update group is enabled.
  */
-folly::coro::Task<void> PeerManagerVrf::processRibDumpReqWithCancellationCoro(
+folly::coro::movable_task<void>
+PeerManagerVrf::processRibDumpReqWithCancellationCoro(
     std::shared_ptr<AdjRib> adjRib,
     RibDumpReq ribDumpReq) {
   auto cancelToken = co_await folly::coro::co_current_cancellation_token;
@@ -935,7 +936,7 @@ void PeerManagerVrf::scheduleHandleBufferedRibDumpReqs() {
   handleRibDumpsScheduled_ = true;
 }
 
-folly::coro::Task<void> PeerManagerVrf::handleBufferedRibDumpReqs() {
+folly::coro::movable_task<void> PeerManagerVrf::handleBufferedRibDumpReqs() {
   /*
    * This coroutine is only scheduled when ribInitialAnnouncementDone_ is true
    * (callers check before scheduling). ribInitialAnnouncementStarted_ is
@@ -1044,7 +1045,7 @@ void PeerManagerVrf::maybeBufferRibDumpForDetachedPeer(
   }
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerVrf::handleBufferedRibDumpsForDetachedPeers() {
   /*
    * This coroutine is only scheduled when ribInitialAnnouncementDone_ is true

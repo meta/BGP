@@ -178,7 +178,7 @@ class Fib : public boost::noncopyable {
    * Submit the currently staged platform batch. `vrfId` is the routing table
    * the batch belongs to and is echoed back in the FibProgrammedMessage.
    */
-  virtual folly::coro::Task<void> program(
+  virtual folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) = 0;
 

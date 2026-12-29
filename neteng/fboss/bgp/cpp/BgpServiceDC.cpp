@@ -66,7 +66,7 @@ void BgpServiceDC::publishDrainConfig(const Config& config) {
   dcRib_.publishDrainConfig(config.getConfig());
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibEntriesCanonical(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || !continueExecution(true)) {
@@ -97,7 +97,7 @@ BgpServiceDC::co_getRibEntriesCanonical(TBgpAfi afi) {
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibPrefixCanonical(std::unique_ptr<std::string> prefix) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || prefix == nullptr) {
@@ -136,7 +136,7 @@ BgpServiceDC::co_getRibPrefixCanonical(std::unique_ptr<std::string> prefix) {
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibEntriesForCommunitiesCanonical(
     TBgpAfi afi,
     std::unique_ptr<std::vector<std::string>> communities) {
@@ -199,7 +199,7 @@ BgpServiceDC::co_getRibEntriesForCommunitiesCanonical(
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibEntriesForCommunityCanonical(
     TBgpAfi afi,
     std::unique_ptr<std::string> community) {
@@ -255,7 +255,7 @@ BgpServiceDC::co_getRibEntriesForCommunityCanonical(
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceDC::co_getRibSubprefixesCanonical(
     std::unique_ptr<std::string> prefix) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -298,7 +298,7 @@ BgpServiceDC::co_getRibSubprefixesCanonical(
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<bool> BgpServiceDC::co_getIsSafeModeOn() {
+folly::coro::movable_task<bool> BgpServiceDC::co_getIsSafeModeOn() {
   auto log = LOG_THRIFT_CALL(DBG2);
   co_return peerMgr_.getIsSafeModeOn();
 }
@@ -309,7 +309,7 @@ int64_t BgpServiceDC::getGoldenVipsCount() {
   return AdjRibPrefixSet::get()->goldenVipSize();
 }
 
-folly::coro::Task<std::unique_ptr<TGoldenPrefixesPolicyStatus>>
+folly::coro::movable_task<std::unique_ptr<TGoldenPrefixesPolicyStatus>>
 BgpServiceDC::co_getGoldenPrefixesPolicyStatus() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -349,7 +349,7 @@ BgpServiceDC::co_getGoldenPrefixesPolicyStatus() {
   co_return std::move(goldenPolicy);
 }
 
-folly::coro::Task<void> BgpServiceDC::co_removeSafeModeFile() {
+folly::coro::movable_task<void> BgpServiceDC::co_removeSafeModeFile() {
   auto log = LOG_THRIFT_CALL(DBG2);
 
   continueExecution(false);
@@ -361,7 +361,7 @@ folly::coro::Task<void> BgpServiceDC::co_removeSafeModeFile() {
   co_return;
 }
 
-folly::coro::Task<std::unique_ptr<rib_policy::TRibPolicy>>
+folly::coro::movable_task<std::unique_ptr<rib_policy::TRibPolicy>>
 BgpServiceDC::co_getRibPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -393,7 +393,7 @@ BgpServiceDC::co_getRibPolicy() {
   co_return std::make_unique<rib_policy::TRibPolicy>();
 }
 
-folly::coro::Task<void> BgpServiceDC::co_clearRibPolicy() {
+folly::coro::movable_task<void> BgpServiceDC::co_clearRibPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return;
@@ -413,7 +413,7 @@ folly::coro::Task<void> BgpServiceDC::co_clearRibPolicy() {
 /**
  * [Route Attribute Policy]
  */
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceDC::co_setRouteAttributePolicy(
     std::unique_ptr<rib_policy::TRouteAttributePolicy> policy) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -477,7 +477,7 @@ BgpServiceDC::co_setRouteAttributePolicy(
       rib_.setRouteAttributePolicy(std::move(policy)));
 }
 
-folly::coro::Task<std::unique_ptr<rib_policy::TRouteAttributePolicy>>
+folly::coro::movable_task<std::unique_ptr<rib_policy::TRouteAttributePolicy>>
 BgpServiceDC::co_getRouteAttributePolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -509,7 +509,7 @@ BgpServiceDC::co_getRouteAttributePolicy() {
   co_return std::make_unique<rib_policy::TRouteAttributePolicy>();
 }
 
-folly::coro::Task<void> BgpServiceDC::co_clearRouteAttributePolicy() {
+folly::coro::movable_task<void> BgpServiceDC::co_clearRouteAttributePolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return;
@@ -525,7 +525,7 @@ folly::coro::Task<void> BgpServiceDC::co_clearRouteAttributePolicy() {
 /**
  * [Path Selection Policy]
  */
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceDC::co_setPathSelectionPolicy(
     std::unique_ptr<rib_policy::TPathSelectionPolicy> policy) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -572,7 +572,7 @@ BgpServiceDC::co_setPathSelectionPolicy(
       dcRib_.setPathSelectionPolicy(std::move(policy)));
 }
 
-folly::coro::Task<std::unique_ptr<rib_policy::TPathSelectionPolicy>>
+folly::coro::movable_task<std::unique_ptr<rib_policy::TPathSelectionPolicy>>
 BgpServiceDC::co_getPathSelectionPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -604,7 +604,7 @@ BgpServiceDC::co_getPathSelectionPolicy() {
   co_return std::make_unique<rib_policy::TPathSelectionPolicy>();
 }
 
-folly::coro::Task<void> BgpServiceDC::co_clearPathSelectionPolicy() {
+folly::coro::movable_task<void> BgpServiceDC::co_clearPathSelectionPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
 
   if (exitInitiated_) {
@@ -626,7 +626,8 @@ folly::coro::Task<void> BgpServiceDC::co_clearPathSelectionPolicy() {
   dcRib_.clearPathSelectionPolicy();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<rib_policy::TPathSelector>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::vector<rib_policy::TPathSelector>>>
 BgpServiceDC::co_getActivePathSelectionCriteria(
     std::unique_ptr<std::vector<std::string>> prefixes) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -671,7 +672,7 @@ BgpServiceDC::co_getActivePathSelectionCriteria(
   co_return std::make_unique<std::vector<rib_policy::TPathSelector>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::map<std::string, int>>>
+folly::coro::movable_task<std::unique_ptr<std::map<std::string, int>>>
 BgpServiceDC::co_getGoldenPrefixSubnetCounts() {
   auto log = LOG_THRIFT_CALL(DBG2);
   auto subnetCounts = std::make_unique<std::map<std::string, int>>();
@@ -683,7 +684,7 @@ BgpServiceDC::co_getGoldenPrefixSubnetCounts() {
   co_return std::move(subnetCounts);
 }
 
-folly::coro::Task<void> BgpServiceDC::co_clearGoldenPrefixesPolicy() {
+folly::coro::movable_task<void> BgpServiceDC::co_clearGoldenPrefixesPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return;
@@ -697,7 +698,7 @@ folly::coro::Task<void> BgpServiceDC::co_clearGoldenPrefixesPolicy() {
   peerMgr_.clearGoldenPrefixesPolicy();
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 BgpServiceDC::co_clearIngressEgressRouteFiltersPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -712,7 +713,7 @@ BgpServiceDC::co_clearIngressEgressRouteFiltersPolicy() {
   peerMgr_.clearIngressEgressRouteFiltersPolicy();
 }
 
-folly::coro::Task<std::unique_ptr<TPartialDrainStatus>>
+folly::coro::movable_task<std::unique_ptr<TPartialDrainStatus>>
 BgpServiceDC::co_getPartialDrainStatus() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -743,7 +744,7 @@ BgpServiceDC::co_getPartialDrainStatus() {
   co_return std::make_unique<TPartialDrainStatus>();
 }
 
-folly::coro::Task<std::unique_ptr<TPartialDrainState>>
+folly::coro::movable_task<std::unique_ptr<TPartialDrainState>>
 BgpServiceDC::co_getPartialDrainState() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -774,7 +775,7 @@ BgpServiceDC::co_getPartialDrainState() {
   co_return std::make_unique<TPartialDrainState>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TPartiallyDrainedPrefix>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TPartiallyDrainedPrefix>>>
 BgpServiceDC::co_getPartiallyDrainedPrefixes() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -821,7 +822,7 @@ std::optional<thrift::BgpBaseError> BgpServiceDC::checkControllerRouteRequest(
   return std::nullopt;
 }
 
-folly::coro::Task<std::unique_ptr<TControllerRouteState>>
+folly::coro::movable_task<std::unique_ptr<TControllerRouteState>>
 BgpServiceDC::co_getControllerRoutes(int32_t vrfId) {
   auto log = LOG_THRIFT_CALL(DBG2, vrfId);
   if (!continueExecution(/*allowSuspend=*/true)) {
@@ -837,14 +838,14 @@ BgpServiceDC::co_getControllerRoutes(int32_t vrfId) {
   co_return co_await folly::coro::co_withExecutor(
       &rib_.getEventBase(),
       folly::coro::co_invoke(
-          [this, vrfId]()
-              -> folly::coro::Task<std::unique_ptr<TControllerRouteState>> {
+          [this, vrfId]() -> folly::coro::movable_task<
+                              std::unique_ptr<TControllerRouteState>> {
             co_return std::make_unique<TControllerRouteState>(
                 ribDC_.getControllerRoutes(vrfId));
           }));
 }
 
-folly::coro::Task<void> BgpServiceDC::co_applyControllerRouteDelta(
+folly::coro::movable_task<void> BgpServiceDC::co_applyControllerRouteDelta(
     int32_t vrfId,
     std::unique_ptr<TControllerRouteDelta> delta) {
   auto log = LOG_THRIFT_CALL(DBG2, vrfId);
@@ -865,7 +866,9 @@ folly::coro::Task<void> BgpServiceDC::co_applyControllerRouteDelta(
   co_await folly::coro::co_withExecutor(
       &rib_.getEventBase(),
       folly::coro::co_invoke(
-          [this, vrfId, delta = std::move(delta)]() -> folly::coro::Task<void> {
+          [this,
+           vrfId,
+           delta = std::move(delta)]() -> folly::coro::movable_task<void> {
             ribDC_.applyControllerRouteDelta(vrfId, *delta);
             co_return;
           }));
@@ -1011,7 +1014,7 @@ void BgpServiceDC::delNetworks(std::unique_ptr<std::set<TIpPrefix>> prefixes) {
 /**
  * [Route Filter Policy — FILE_MODE gating]
  */
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceDC::co_setRouteFilterPolicy(
     std::unique_ptr<rib_policy::TRouteFilterPolicy> policy) {
   auto crfLock = co_await crfPolicyMutex_.co_scoped_lock_shared();
@@ -1029,7 +1032,7 @@ BgpServiceDC::co_setRouteFilterPolicy(
   co_return co_await BgpServiceBase::co_setRouteFilterPolicy(std::move(policy));
 }
 
-folly::coro::Task<void> BgpServiceDC::co_clearRouteFilterPolicy() {
+folly::coro::movable_task<void> BgpServiceDC::co_clearRouteFilterPolicy() {
   auto crfLock = co_await crfPolicyMutex_.co_scoped_lock_shared();
 
   if (ribDC_.isCrfFileModeEnabled()) {
@@ -1042,7 +1045,7 @@ folly::coro::Task<void> BgpServiceDC::co_clearRouteFilterPolicy() {
   co_await BgpServiceBase::co_clearRouteFilterPolicy();
 }
 
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceDC::co_setCrfPolicyFromFile() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -1186,7 +1189,7 @@ BgpServiceDC::co_setCrfPolicyFromFile() {
   co_return ret;
 }
 
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceDC::co_setCpsPolicyFromFile() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {

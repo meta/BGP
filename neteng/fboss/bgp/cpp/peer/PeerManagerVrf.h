@@ -233,7 +233,7 @@ class PeerManagerVrf final {
    * All RibDumpReqs that were buffered during initial announcement
    * will be scheduled as coro tasks per peer in this method.
    */
-  folly::coro::Task<void> handleBufferedRibDumpReqs();
+  folly::coro::movable_task<void> handleBufferedRibDumpReqs();
 
   // Schedules handleBufferedRibDumpReqs unless it is already scheduled.
   void scheduleHandleBufferedRibDumpReqs();
@@ -267,7 +267,7 @@ class PeerManagerVrf final {
    * co_awaiting each per-peer dump inline with a small sleep between dumps to
    * pace the ShadowRib walks.
    */
-  folly::coro::Task<void> handleBufferedRibDumpsForDetachedPeers();
+  folly::coro::movable_task<void> handleBufferedRibDumpsForDetachedPeers();
 
   // ======================= EOR AND INITIALIZATION STATE ======================
 
@@ -456,7 +456,7 @@ class PeerManagerVrf final {
    * peers: the dump is tracked by the AdjRib's cancellation source so it can be
    * superseded or cancelled on teardown.
    */
-  folly::coro::Task<void> processRibDumpReqWithCancellationCoro(
+  folly::coro::movable_task<void> processRibDumpReqWithCancellationCoro(
       std::shared_ptr<AdjRib> adjRib,
       RibDumpReq ribDumpReq);
 

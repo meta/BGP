@@ -193,7 +193,7 @@ class FsdbNeighborWatcher
           newNbrEntry,
       std::vector<folly::IPAddress>& deletedAddrs,
       std::vector<folly::IPAddress>& addedAddrs);
-  folly::coro::Task<void> processInterfaceMapChanges(
+  folly::coro::movable_task<void> processInterfaceMapChanges(
       std::map<int32_t, fboss::state::InterfaceFields> newInterfaceMap);
   void fsdbInterfaceStateCb(
       const std::map<int32_t, fboss::state::InterfaceFields>& newInterfaceMap);
@@ -376,7 +376,7 @@ class NeighborWatcher : public BgpModuleBase {
    * return empty map if IO fails (cannot construct map)
    * otherwise return full map
    */
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::optional<folly::F14NodeMap<folly::CIDRNetwork, int64_t>>>
   co_getPeerSubnetLbwMap() noexcept;
 

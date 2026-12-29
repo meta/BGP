@@ -583,7 +583,8 @@ void PeerManagerBase::setStartupVrfs(
   }
 }
 
-folly::coro::Task<folly::Expected<folly::Unit, FiberBgpPeerManager::ErrorCode>>
+folly::coro::movable_task<
+    folly::Expected<folly::Unit, FiberBgpPeerManager::ErrorCode>>
 PeerManagerBase::addPeers(
     const std::vector<std::shared_ptr<BgpPeerConfig>>& peerConfigs) {
   std::chrono::milliseconds startDelay{0};
@@ -610,7 +611,8 @@ PeerManagerBase::addPeers(
   co_return folly::unit;
 }
 
-folly::coro::Task<folly::Expected<folly::Unit, FiberBgpPeerManager::ErrorCode>>
+folly::coro::movable_task<
+    folly::Expected<folly::Unit, FiberBgpPeerManager::ErrorCode>>
 PeerManagerBase::delPeers(const std::vector<folly::IPAddress>& peerAddrs) {
   for (const auto& peerAddr : peerAddrs) {
     co_await folly::coro::co_safe_point;
@@ -650,7 +652,7 @@ PeerManagerBase::delPeers(const std::vector<folly::IPAddress>& peerAddrs) {
 }
 
 void PeerManagerBase::stop() noexcept {
-  auto task = [&]() -> folly::coro::Task<void> {
+  auto task = [&]() -> folly::coro::movable_task<void> {
     XLOG(INFO, "Signaling all peer manager fibers to stop ...");
 
     /*
@@ -754,7 +756,8 @@ void PeerManagerBase::markDaemonShutdown() {
   });
 }
 
-folly::coro::Task<void> PeerManagerBase::processPeerEventLoop() noexcept {
+folly::coro::movable_task<void>
+PeerManagerBase::processPeerEventLoop() noexcept {
   XLOG(INFO, "Starting peer event processing coro task...");
 
   auto& notifyQueue = sessionMgr_->getNotifyCoroQueue();
@@ -781,7 +784,7 @@ folly::coro::Task<void> PeerManagerBase::processPeerEventLoop() noexcept {
   }
 }
 
-folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
+folly::coro::movable_task<void> PeerManagerBase::processAdjRibEvent(
     AdjRib::ObservableMessageT&& evt) noexcept {
   const auto& peerId = evt.peerId;
   const auto vrfId = evt.vrfId;
@@ -789,7 +792,7 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
   // We cannot set "static" here as the content varies according to peerId
   auto overload = folly::overload(
       [this, peerId, vrfId](
-          AdjRib::EoR /*rcvEoRForAllAfi*/) -> folly::coro::Task<void> {
+          AdjRib::EoR /*rcvEoRForAllAfi*/) -> folly::coro::movable_task<void> {
         // process ingress EoRs
         XLOGF(
             INFO,
@@ -808,8 +811,8 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
         vrf->processPeerEoR(peerId);
         co_return;
       },
-      [this, peerId, vrfId](
-          AdjRib::EgressEoR /*rcvEoRFromRib*/) -> folly::coro::Task<void> {
+      [this, peerId, vrfId](AdjRib::EgressEoR /*rcvEoRFromRib*/)
+          -> folly::coro::movable_task<void> {
         // process egress EoRs
         XLOGF(
             INFO,
@@ -831,8 +834,8 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
         }
         co_return;
       },
-      [this,
-       peerId](AdjRib::DetachedInitDumpCompleted) -> folly::coro::Task<void> {
+      [this, peerId](AdjRib::DetachedInitDumpCompleted)
+          -> folly::coro::movable_task<void> {
         if (auto adjRib = findAdjRib(peerId)) {
           if (auto* vrf = findVrf(adjRib->getVrfId())) {
             vrf->maybeSchedulePendingRouteRefresh(adjRib);
@@ -846,7 +849,8 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
         }
         co_return;
       },
-      [this, peerId](AdjRib::Shutdown /*shutdown*/) -> folly::coro::Task<void> {
+      [this, peerId](
+          AdjRib::Shutdown /*shutdown*/) -> folly::coro::movable_task<void> {
         XLOGF(
             INFO,
             "{}Received AdjRib shutdown due to received route limit reached",
@@ -859,7 +863,7 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
        * path scale or unique prefix limit is reached.
        */
       [this, &peerId](AdjRib::TriggerSafeMode /*triggerSafeMode*/)
-          -> folly::coro::Task<void> {
+          -> folly::coro::movable_task<void> {
         XLOGF(
             INFO,
             "{}Received trigger safe mode for {}",
@@ -871,7 +875,7 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
       /* Route Refresh from a peer (RFC 2918): re-dump only the AFI the
        * request named (§3), not every family on the session. */
       [this, peerId](AdjRib::RouteRefreshReceived routeRefreshMsg)
-          -> folly::coro::Task<void> {
+          -> folly::coro::movable_task<void> {
         XLOGF_EVERY_MS(
             INFO,
             5000,
@@ -908,7 +912,8 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibEvent(
   co_await std::visit(overload, evt.message);
 }
 
-folly::coro::Task<void> PeerManagerBase::reportStreamSubscriberStatsRoutine() {
+folly::coro::movable_task<void>
+PeerManagerBase::reportStreamSubscriberStatsRoutine() {
   XLOG(DBG1, "Start stream subscriber stats coro task...");
 
   while (true) {
@@ -1349,7 +1354,8 @@ void PeerManagerBase::markRibInitialAnnouncementDone(
   }
 }
 
-folly::coro::Task<void> PeerManagerBase::processAdjRibMsgLoop() noexcept {
+folly::coro::movable_task<void>
+PeerManagerBase::processAdjRibMsgLoop() noexcept {
   XLOG(INFO, "Starting adjRib msg processing coro task...");
 
   while (true) {
@@ -1367,7 +1373,8 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibMsgLoop() noexcept {
   }
 }
 
-folly::coro::Task<void> PeerManagerBase::processRibOutMsgLoop() noexcept {
+folly::coro::movable_task<void>
+PeerManagerBase::processRibOutMsgLoop() noexcept {
   XLOG(INFO, "Starting ribOutMsg processing coro task...");
   auto msgsProcessed = 0;
 
@@ -1474,7 +1481,7 @@ folly::coro::Task<void> PeerManagerBase::processRibOutMsgLoop() noexcept {
   co_return;
 }
 
-folly::coro::Task<void> PeerManagerBase::processRibDumpReqCoro(
+folly::coro::movable_task<void> PeerManagerBase::processRibDumpReqCoro(
     RibDumpReq ribDumpReq) {
   auto adjrib = adjRibs_.find(ribDumpReq.peerId);
   if (adjrib == adjRibs_.cend()) {
@@ -1499,7 +1506,7 @@ folly::coro::Task<void> PeerManagerBase::processRibDumpReqCoro(
   co_return;
 }
 
-folly::coro::Task<void> PeerManagerBase::handleNeighborEventMsg(
+folly::coro::movable_task<void> PeerManagerBase::handleNeighborEventMsg(
     const NeighborEventMsg& msg) noexcept {
   if (!msg.isUp) {
     XLOGF(
@@ -1549,7 +1556,7 @@ folly::coro::Task<void> PeerManagerBase::handleNeighborEventMsg(
   }
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::handleNeighborReachabilityMsg() noexcept {
   XLOG(INFO, "Received NeighborReachabilityMsg. Stopping all peers.");
   BgpStats::incDsfFastTearDownCount();
@@ -1578,7 +1585,7 @@ PeerManagerBase::handleNeighborReachabilityMsg() noexcept {
   }
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::processNeighborRouteChangeLoop() noexcept {
   XLOG(DBG1, "Starting neighbor event processing coro task...");
   while (true) {
@@ -1596,10 +1603,11 @@ PeerManagerBase::processNeighborRouteChangeLoop() noexcept {
     // using static as we only need to define it once
     static auto overload = folly::overload(
         [this](const NeighborEventMsg& neighborEventMsg)
-            -> folly::coro::Task<void> {
+            -> folly::coro::movable_task<void> {
           co_await handleNeighborEventMsg(neighborEventMsg);
         },
-        [this](const NeighborReachabilityMsg&) -> folly::coro::Task<void> {
+        [this](
+            const NeighborReachabilityMsg&) -> folly::coro::movable_task<void> {
           co_await handleNeighborReachabilityMsg();
         });
 
@@ -1651,7 +1659,7 @@ void PeerManagerBase::removeLivePeerGroup(
   }
 }
 
-folly::coro::Task<void> PeerManagerBase::waitForSessionTerminateBaton(
+folly::coro::movable_task<void> PeerManagerBase::waitForSessionTerminateBaton(
     const BgpPeerId& peerId) noexcept {
   /*
    * Wait till adjRib sees the terminate notification. This ensures that
@@ -1704,7 +1712,7 @@ folly::coro::Task<void> PeerManagerBase::waitForSessionTerminateBaton(
   co_return;
 }
 
-folly::coro::Task<void> PeerManagerBase::cleanupPeerState(
+folly::coro::movable_task<void> PeerManagerBase::cleanupPeerState(
     const BgpPeerId& peerId,
     const folly::IPAddress& peerAddr) noexcept {
   XLOGF(
@@ -1809,7 +1817,7 @@ folly::coro::Task<void> PeerManagerBase::cleanupPeerState(
   co_return;
 }
 
-folly::coro::Task<void> PeerManagerBase::sessionEstablished(
+folly::coro::movable_task<void> PeerManagerBase::sessionEstablished(
     FiberBgpPeer::ObservableStateT evt) noexcept {
   ScopedProfile profile("PeerManagerBase::sessionEstablished");
   const auto& peerId = evt.peerId;
@@ -2158,7 +2166,7 @@ folly::coro::Task<void> PeerManagerBase::sessionEstablished(
   co_return;
 }
 
-folly::coro::Task<void> PeerManagerBase::sessionTerminated(
+folly::coro::movable_task<void> PeerManagerBase::sessionTerminated(
     const FiberBgpPeer::ObservableStateT& evt) noexcept {
   ScopedProfile profile("PeerManagerBase::sessionTerminated");
   if (daemonShutdown_) {
@@ -2779,7 +2787,7 @@ apache::thrift::ServerStream<TBgpRouteDelta> PeerManagerBase::subscribe(
      * Baton has latch semantics: if already posted, passes through
      * immediately.
      */
-    folly::coro::blockingWait([&]() -> folly::coro::Task<void> {
+    folly::coro::blockingWait([&]() -> folly::coro::movable_task<void> {
       co_await *terminateBaton;
       co_await adjRib->ensureAsyncScopeInitialized();
     }());
@@ -2970,12 +2978,13 @@ bool PeerManagerBase::isDynamicVipPeer(
   return remoteAs == kVipAsn && isPeerDynamic(peerAddr);
 }
 
-folly::coro::Task<void> PeerManagerBase::co_clearCounters(
+folly::coro::movable_task<void> PeerManagerBase::co_clearCounters(
     const std::vector<folly::IPAddress>& peers) {
   const bool clearAll = peers.empty();
   const folly::F14FastSet<folly::IPAddress> filter(peers.begin(), peers.end());
   co_await folly::coro::co_withExecutor(
-      &getEventBase(), [this, clearAll, filter]() -> folly::coro::Task<void> {
+      &getEventBase(),
+      [this, clearAll, filter]() -> folly::coro::movable_task<void> {
         for (auto& [peerId, adjRib] : adjRibs_) {
           if (!clearAll && !filter.contains(peerId.peerAddr)) {
             continue;
@@ -2991,7 +3000,8 @@ folly::coro::Task<void> PeerManagerBase::co_clearCounters(
       }());
 }
 
-folly::coro::Task<void> PeerManagerBase::co_updateRswSlbInRejectionCounter() {
+folly::coro::movable_task<void>
+PeerManagerBase::co_updateRswSlbInRejectionCounter() {
   constexpr auto kRswSlbInPolicyName = "PROPAGATE_RSW_SLB_IN";
   static const re2::RE2 policyFilter{fmt::format(
       "^(Denied by {} term |"
@@ -3036,7 +3046,7 @@ folly::coro::Task<void> PeerManagerBase::co_updateRswSlbInRejectionCounter() {
   PeerStats::setNumRswSlbInRejections(rejections);
 }
 
-folly::coro::Task<void> PeerManagerBase::updatePeerCounters() {
+folly::coro::movable_task<void> PeerManagerBase::updatePeerCounters() {
   if (daemonShutdown_) {
     co_return;
   }
@@ -3548,7 +3558,7 @@ void PeerManagerBase::updateIngressEgressPolicyNames(
   });
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::updateIngressEgressPolicyNamesForUpdateGroups(
     std::unique_ptr<PeerToPolicyMap> peerToPolicyNames) {
   // Read the version before config so an intervening update is not skipped.
@@ -3774,7 +3784,7 @@ void PeerManagerBase::removeSafeModeFile() {
   return;
 }
 
-folly::coro::Task<void> PeerManagerBase::startAdjRibReEvaluationRoutine(
+folly::coro::movable_task<void> PeerManagerBase::startAdjRibReEvaluationRoutine(
     RibPauseResumeCause cause) {
   ScopedProfile profile("PeerManagerBase::startAdjRibReEvaluationRoutine");
   XLOGF(
@@ -3830,7 +3840,7 @@ folly::coro::Task<void> PeerManagerBase::startAdjRibReEvaluationRoutine(
   co_await ribInQ_.push(ResumeBestPathAndFibProgramming(cause));
 }
 
-folly::coro::Task<void> PeerManagerBase::processAdjRibReEvaluationTask(
+folly::coro::movable_task<void> PeerManagerBase::processAdjRibReEvaluationTask(
     std::shared_ptr<AdjRib> adjRib,
     RibPauseResumeCause cause,
     bool policyUpdate) {
@@ -3850,7 +3860,7 @@ folly::coro::Task<void> PeerManagerBase::processAdjRibReEvaluationTask(
   co_return;
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::startPeriodicPolicyCacheEvictionRoutine() {
   XLOG(INFO, "Starting Periodic Policy Cache Eviction");
   while (true) {
@@ -3869,7 +3879,7 @@ PeerManagerBase::startPeriodicPolicyCacheEvictionRoutine() {
   }
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::startPeriodicUpdatePeerCountersRoutine() {
   XLOG(DBG1, "Start Counter Update Loop");
   while (true) {
@@ -3918,7 +3928,7 @@ void publishDeduplicatedAttributesSizes() {
  * @brief: Schedule periodic evict from deduplicators coroutine on
  * CancellableAsyncScope.
  */
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::periodicEvictFromDeduplicatorLoop() noexcept {
   void (*evictFunctions[])(void) = {
       nettools::bgplib::DeDuplicatedBgpAttributesC::
@@ -3981,7 +3991,7 @@ void PeerManagerBase::schedulePolicyReEvalForAdjRibs() {
   }
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::processUpdateGroupsEgressPolicyReevaluation() {
   auto cancelToken = co_await folly::coro::co_current_cancellation_token;
   if (cancelToken.isCancellationRequested()) {
@@ -4332,7 +4342,8 @@ void PeerManagerBase::distributeRibOutAnnouncementToAdjRibs(
   }
 }
 
-folly::coro::Task<void> PeerManagerBase::processRibDumpReqForEgressPolicyUpdate(
+folly::coro::movable_task<void>
+PeerManagerBase::processRibDumpReqForEgressPolicyUpdate(
     const nettools::bgplib::BgpPeerId& peerId,
     std::shared_ptr<AdjRib> adjRib) {
   co_await processRibDumpReqCoro(RibDumpReq(peerId, adjRib->sendAddPath()));
@@ -4411,7 +4422,7 @@ void PeerManagerBase::processGroupEgressPolicyReEvaluation(
       group->getGroupDescriptor());
 }
 
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 PeerManagerBase::processIngressAndEgressRouteFilterUpdate(
     size_t ingressAffectedCount,
     size_t egressAffectedCount) {

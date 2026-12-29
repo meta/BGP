@@ -238,7 +238,7 @@ std::optional<thrift::BgpBaseError> BgpServiceBase::checkVrfLifecycleRequest(
   return std::nullopt;
 }
 
-folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
+folly::coro::movable_task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
   auto log = LOG_THRIFT_CALL(INFO, vrfId);
 
   if (!continueExecution(/*allowSuspend=*/true)) {
@@ -262,10 +262,11 @@ folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
    */
   co_await folly::coro::co_withExecutor(
       &rib_.getEventBase(),
-      folly::coro::co_invoke([this, vrfId]() -> folly::coro::Task<void> {
-        rib_.createVrf(VrfId(vrfId));
-        co_return;
-      }));
+      folly::coro::co_invoke(
+          [this, vrfId]() -> folly::coro::movable_task<void> {
+            rib_.createVrf(VrfId(vrfId));
+            co_return;
+          }));
 
   /*
    * No PeerManagerVrf is created, because BGP does not run inside a VRF yet.
@@ -275,7 +276,7 @@ folly::coro::Task<void> BgpServiceBase::co_createVrf(int32_t vrfId) {
   XLOGF(INFO, "Successfully created RibVrf context for VRF: {}", vrfId);
 }
 
-folly::coro::Task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
+folly::coro::movable_task<void> BgpServiceBase::co_deleteVrf(int32_t vrfId) {
   auto log = LOG_THRIFT_CALL(INFO, vrfId);
 
   if (!continueExecution(/*allowSuspend=*/true)) {
@@ -360,7 +361,7 @@ void BgpServiceBase::getPolicyConfig(string& configStr) {
 }
 
 // bgp session summary info
-folly::coro::Task<std::unique_ptr<std::vector<TBgpSession>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpSession>>>
 BgpServiceBase::co_getBgpSessions() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (!continueExecution(true)) {
@@ -394,7 +395,7 @@ BgpServiceBase::co_getBgpSessions() {
 }
 
 // bgp stream session summary info
-folly::coro::Task<std::unique_ptr<std::vector<TBgpStreamSession>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpStreamSession>>>
 BgpServiceBase::co_getBgpStreamSessions() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -428,7 +429,7 @@ BgpServiceBase::co_getBgpStreamSessions() {
 }
 
 // bgp neighbor detailed info (coro)
-folly::coro::Task<std::unique_ptr<std::vector<TBgpSession>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpSession>>>
 BgpServiceBase::co_getBgpNeighbors(
     std::unique_ptr<std::vector<string>> peerAddresses) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -494,7 +495,7 @@ BgpServiceBase::co_getBgpNeighbors(
 }
 
 // hold timer info (coro)
-folly::coro::Task<std::unique_ptr<std::vector<THoldTimerInfo>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<THoldTimerInfo>>>
 BgpServiceBase::co_getHoldTimers(
     std::unique_ptr<std::vector<string>> peerAddresses) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -544,7 +545,7 @@ BgpServiceBase::co_getHoldTimers(
 }
 
 // bgp neighbors from session (coro)
-folly::coro::Task<std::unique_ptr<std::vector<TBgpSession>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpSession>>>
 BgpServiceBase::co_getBgpNeighborsFromSession(
     std::unique_ptr<string> peerId,
     std::unique_ptr<string> sessionBgpId) {
@@ -643,7 +644,7 @@ void BgpServiceBase::getBgpLocalConfig(TBgpLocalConfig& retConfig) {
 }
 
 // bgp prefilter-received
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPrefilterReceivedNetworks(std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || peer == nullptr) {
@@ -693,7 +694,8 @@ BgpServiceBase::co_getPrefilterReceivedNetworks(std::unique_ptr<string> peer) {
 }
 
 // bgp prefilter-received with add path
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPrefilterReceivedNetworks2(std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || peer == nullptr) {
@@ -742,7 +744,7 @@ BgpServiceBase::co_getPrefilterReceivedNetworks2(std::unique_ptr<string> peer) {
   co_return std::make_unique<std::map<TIpPrefix, std::vector<TBgpPath>>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPrefilterReceivedNetworksFromSession(
     std::unique_ptr<string> peer,
     std::unique_ptr<string> sessionBgpId) {
@@ -799,7 +801,8 @@ BgpServiceBase::co_getPrefilterReceivedNetworksFromSession(
   co_return std::make_unique<std::map<TIpPrefix, TBgpPath>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPrefilterReceivedNetworksFromSession2(
     std::unique_ptr<string> peer,
     std::unique_ptr<string> sessionBgpId) {
@@ -857,7 +860,7 @@ BgpServiceBase::co_getPrefilterReceivedNetworksFromSession2(
 }
 
 // bgp postfilter-received
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPostfilterReceivedNetworks(std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || peer == nullptr) {
@@ -907,7 +910,8 @@ BgpServiceBase::co_getPostfilterReceivedNetworks(std::unique_ptr<string> peer) {
 }
 
 // bgp postfilter-received with add path
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPostfilterReceivedNetworks2(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -957,7 +961,7 @@ BgpServiceBase::co_getPostfilterReceivedNetworks2(
   co_return std::make_unique<std::map<TIpPrefix, std::vector<TBgpPath>>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPostfilterReceivedNetworksFromSession(
     std::unique_ptr<string> peer,
     std::unique_ptr<string> sessionBgpId) {
@@ -1014,7 +1018,8 @@ BgpServiceBase::co_getPostfilterReceivedNetworksFromSession(
   co_return std::make_unique<std::map<TIpPrefix, TBgpPath>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPostfilterReceivedNetworksFromSession2(
     std::unique_ptr<string> peer,
     std::unique_ptr<string> sessionBgpId) {
@@ -1072,7 +1077,7 @@ BgpServiceBase::co_getPostfilterReceivedNetworksFromSession2(
 }
 
 // bgp prefilter-advertised
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPrefilterAdvertisedNetworks(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1121,7 +1126,8 @@ BgpServiceBase::co_getPrefilterAdvertisedNetworks(
 }
 
 // bgp prefilter-advertised with add path
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPrefilterAdvertisedNetworks2(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1170,7 +1176,7 @@ BgpServiceBase::co_getPrefilterAdvertisedNetworks2(
 }
 
 // bgp postfilter-advertised
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpPath>>>
 BgpServiceBase::co_getPostfilterAdvertisedNetworks(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1219,7 +1225,8 @@ BgpServiceBase::co_getPostfilterAdvertisedNetworks(
 }
 
 // bgp postfilter-advertised with add path
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getPostfilterAdvertisedNetworks2(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1296,7 +1303,7 @@ bool isServableDirection(TDirectionFilter direction) {
  * co_runOnEvbWithTimeout, so callers do not add timeout protection of their
  * own: this coroutine itself does no evb work to protect.
  */
-folly::coro::Task<std::optional<int32_t>> co_walkRejectedNetworks(
+folly::coro::movable_task<std::optional<int32_t>> co_walkRejectedNetworks(
     PeerManagerBase& peerMgr,
     const TRejectedNetworksRequest& request,
     RejectedNetworksAccumulator& accumulator) {
@@ -1357,7 +1364,7 @@ folly::coro::Task<std::optional<int32_t>> co_walkRejectedNetworks(
 
 } // namespace
 
-folly::coro::Task<void> co_walkRejectedNetworkPeers(
+folly::coro::movable_task<void> co_walkRejectedNetworkPeers(
     PeerManagerBase& peerMgr,
     const std::vector<nettools::bgplib::BgpPeerId>& peerIds,
     const RejectedNetworksWalk& walk,
@@ -1425,7 +1432,7 @@ folly::coro::Task<void> co_walkRejectedNetworkPeers(
   }
 }
 
-folly::coro::Task<std::unique_ptr<TRejectedNetworksSummaryResponse>>
+folly::coro::movable_task<std::unique_ptr<TRejectedNetworksSummaryResponse>>
 BgpServiceBase::co_getRejectedNetworksSummary(
     std::unique_ptr<TRejectedNetworksRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1456,7 +1463,7 @@ BgpServiceBase::co_getRejectedNetworksSummary(
       accumulator.buildSummary(*matched));
 }
 
-folly::coro::Task<std::unique_ptr<TRejectedNetworksDetailsResponse>>
+folly::coro::movable_task<std::unique_ptr<TRejectedNetworksDetailsResponse>>
 BgpServiceBase::co_getRejectedNetworksDetails(
     std::unique_ptr<TRejectedNetworksRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -1492,7 +1499,8 @@ BgpServiceBase::co_getRejectedNetworksDetails(
 }
 
 // Get post-policy network information for stream subscribers
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
+folly::coro::movable_task<
+    std::unique_ptr<std::map<TIpPrefix, std::vector<TBgpPath>>>>
 BgpServiceBase::co_getSubscriberNetworkInfo(
     int32_t peerID,
     std::unique_ptr<string> policy_type) {
@@ -1583,7 +1591,7 @@ void BgpServiceBase::changeSessionStateHelper(
  * All captures are by value to avoid use-after-free if the lambda outlives
  * the coroutine frame.
  */
-folly::coro::Task<void> BgpServiceBase::co_shutdownSession(
+folly::coro::movable_task<void> BgpServiceBase::co_shutdownSession(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(INFO);
   if (exitInitiated_ || peer == nullptr) {
@@ -1615,7 +1623,7 @@ folly::coro::Task<void> BgpServiceBase::co_shutdownSession(
   }
 }
 
-folly::coro::Task<void> BgpServiceBase::co_restartSession(
+folly::coro::movable_task<void> BgpServiceBase::co_restartSession(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(INFO);
   if (exitInitiated_ || peer == nullptr) {
@@ -1647,7 +1655,7 @@ folly::coro::Task<void> BgpServiceBase::co_restartSession(
   }
 }
 
-folly::coro::Task<void> BgpServiceBase::co_startSession(
+folly::coro::movable_task<void> BgpServiceBase::co_startSession(
     std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(INFO);
   if (exitInitiated_ || peer == nullptr) {
@@ -1679,7 +1687,7 @@ folly::coro::Task<void> BgpServiceBase::co_startSession(
   }
 }
 
-folly::coro::Task<void> BgpServiceBase::co_clearBgpNeighbor(
+folly::coro::movable_task<void> BgpServiceBase::co_clearBgpNeighbor(
     std::unique_ptr<string> peer,
     ClearBgpNeighborDirection direction,
     TBgpAfi afi) {
@@ -1688,7 +1696,7 @@ folly::coro::Task<void> BgpServiceBase::co_clearBgpNeighbor(
   co_await co_clearBgpNeighborImpl(std::move(peer), direction, afi);
 }
 
-folly::coro::Task<void> BgpServiceBase::co_clearBgpNeighborImpl(
+folly::coro::movable_task<void> BgpServiceBase::co_clearBgpNeighborImpl(
     std::unique_ptr<string> peer,
     ClearBgpNeighborDirection direction,
     TBgpAfi afi) {
@@ -1860,7 +1868,7 @@ nettools::bgplib::BgpPeerId BgpServiceBase::resolveSingleEstablishedPeerId(
 }
 
 // used by fbossdeploy
-folly::coro::Task<std::unique_ptr<std::map<TIpPrefix, TBgpNetwork>>>
+folly::coro::movable_task<std::unique_ptr<std::map<TIpPrefix, TBgpNetwork>>>
 BgpServiceBase::co_getAdvertisedNetworksFiltered(
     std::unique_ptr<string> peer,
     std::unique_ptr<std::vector<TIpPrefix>> prefixes) {
@@ -1918,7 +1926,7 @@ BgpServiceBase::co_getAdvertisedNetworksFiltered(
 }
 
 // used by fcr
-folly::coro::Task<std::unique_ptr<std::vector<TBgpNetwork>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpNetwork>>>
 BgpServiceBase::co_getReceivedNetworks(std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || peer == nullptr) {
@@ -1966,7 +1974,7 @@ BgpServiceBase::co_getReceivedNetworks(std::unique_ptr<string> peer) {
   co_return std::make_unique<std::vector<TBgpNetwork>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TBgpNetwork>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TBgpNetwork>>>
 BgpServiceBase::co_getAdvertisedNetworks(std::unique_ptr<string> peer) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || peer == nullptr) {
@@ -2014,7 +2022,7 @@ BgpServiceBase::co_getAdvertisedNetworks(std::unique_ptr<string> peer) {
   co_return std::make_unique<std::vector<TBgpNetwork>>();
 }
 
-folly::coro::Task<std::unique_ptr<TGetDeduplicatorStatsResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetDeduplicatorStatsResponse>>
 BgpServiceBase::co_getDeduplicatorStats(
     std::unique_ptr<TGetDeduplicatorStatsRequest> /* request */) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -2033,7 +2041,7 @@ BgpServiceBase::co_getDeduplicatorStats(
       PeerManagerBase::getDeduplicatorStats());
 }
 
-folly::coro::Task<std::unique_ptr<TGetAdjRibStatsResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetAdjRibStatsResponse>>
 BgpServiceBase::co_getAdjRibStats(
     std::unique_ptr<TGetAdjRibStatsRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -2073,12 +2081,12 @@ BgpServiceBase::co_getAdjRibStats(
  * total, reference-count, and average fields are intentionally unavailable.
  * Keep this handler empty until the legacy Thrift method can be removed.
  */
-folly::coro::Task<std::unique_ptr<TAttributeStats>>
+folly::coro::movable_task<std::unique_ptr<TAttributeStats>>
 BgpServiceBase::co_getAttributeStats() {
   co_return std::make_unique<TAttributeStats>();
 }
 
-folly::coro::Task<
+folly::coro::movable_task<
     std::unique_ptr<facebook::neteng::routing::policy::thrift::TPolicyStats>>
 BgpServiceBase::co_getPolicyStats() {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -2160,7 +2168,8 @@ void BgpServiceBase::setDebugLevel(TBgpDebugLevel level) {
  */
 static constexpr auto kDefaultAsync = "default:async=true";
 
-folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeersPolicy(
+folly::coro::movable_task<BgpPolicyChangeResult>
+BgpServiceBase::co_setPeersPolicy(
     std::unique_ptr<std::map<
         std::string,
         std::map<facebook::bgp::bgp_policy::DIRECTION, std::string>>>
@@ -2225,7 +2234,8 @@ folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeersPolicy(
   }
 }
 
-folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeerGroupsPolicy(
+folly::coro::movable_task<BgpPolicyChangeResult>
+BgpServiceBase::co_setPeerGroupsPolicy(
     std::unique_ptr<std::map<
         std::string,
         std::map<facebook::bgp::bgp_policy::DIRECTION, std::string>>>
@@ -2292,7 +2302,8 @@ folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_setPeerGroupsPolicy(
   }
 }
 
-folly::coro::Task<BgpPolicyChangeResult> BgpServiceBase::co_unsetPeersPolicy(
+folly::coro::movable_task<BgpPolicyChangeResult>
+BgpServiceBase::co_unsetPeersPolicy(
     std::unique_ptr<
         std::map<std::string, std::set<facebook::bgp::bgp_policy::DIRECTION>>>
         peersToUnset) {
@@ -2484,8 +2495,8 @@ void BgpServiceBase::getDrainState(TBgpDrainState& ret) {
  * Validate the request before updating config; validation and persistence
  * failures leave the previously reported drain state intact.
  */
-folly::coro::Task<BgpConfigChangeResult> BgpServiceBase::co_setDrainState(
-    std::unique_ptr<TBgpDrainState> drainState) {
+folly::coro::movable_task<BgpConfigChangeResult>
+BgpServiceBase::co_setDrainState(std::unique_ptr<TBgpDrainState> drainState) {
   auto log = LOG_THRIFT_CALL(INFO);
   if (exitInitiated_ || !drainState) {
     XLOGF(
@@ -2536,7 +2547,7 @@ folly::coro::Task<BgpConfigChangeResult> BgpServiceBase::co_setDrainState(
   }
 }
 
-folly::coro::Task<std::unique_ptr<TEntryStats>>
+folly::coro::movable_task<std::unique_ptr<TEntryStats>>
 BgpServiceBase::co_getEntryStats() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2600,7 +2611,7 @@ BgpServiceBase::co_getEntryStats() {
   co_return std::move(stats);
 }
 
-folly::coro::Task<std::unique_ptr<THealthReport>>
+folly::coro::movable_task<std::unique_ptr<THealthReport>>
 BgpServiceBase::co_getHealthReport() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2672,7 +2683,7 @@ int64_t BgpServiceBase::getTimeElapsedSinceLastFibUpdate() {
   return now - lastFibUpdate;
 }
 
-folly::coro::Task<int64_t> BgpServiceBase::co_getRibVersion() {
+folly::coro::movable_task<int64_t> BgpServiceBase::co_getRibVersion() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return kRibReadUnavailable;
@@ -2702,7 +2713,7 @@ folly::coro::Task<int64_t> BgpServiceBase::co_getRibVersion() {
   co_return kRibReadUnavailable;
 }
 
-folly::coro::Task<int64_t> BgpServiceBase::co_getNumPrefixes() {
+folly::coro::movable_task<int64_t> BgpServiceBase::co_getNumPrefixes() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return kRibReadUnavailable;
@@ -2740,7 +2751,7 @@ int64_t BgpServiceBase::getProcessUptimeSeconds() {
 /**
  * [Route Filter Policy]
  */
-folly::coro::Task<std::unique_ptr<TResult>>
+folly::coro::movable_task<std::unique_ptr<TResult>>
 BgpServiceBase::co_setRouteFilterPolicy(
     std::unique_ptr<rib_policy::TRouteFilterPolicy> policy) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -2810,7 +2821,7 @@ BgpServiceBase::co_setRouteFilterPolicy(
   co_return ret;
 }
 
-folly::coro::Task<std::unique_ptr<rib_policy::TRouteFilterPolicy>>
+folly::coro::movable_task<std::unique_ptr<rib_policy::TRouteFilterPolicy>>
 BgpServiceBase::co_getRouteFilterPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2842,7 +2853,7 @@ BgpServiceBase::co_getRouteFilterPolicy() {
   co_return std::make_unique<rib_policy::TRouteFilterPolicy>();
 }
 
-folly::coro::Task<void> BgpServiceBase::co_clearRouteFilterPolicy() {
+folly::coro::movable_task<void> BgpServiceBase::co_clearRouteFilterPolicy() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_return;
@@ -2862,7 +2873,7 @@ folly::coro::Task<void> BgpServiceBase::co_clearRouteFilterPolicy() {
  */
 
 // fboss bgp originated-routes
-folly::coro::Task<std::unique_ptr<std::vector<TOriginatedRoute>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TOriginatedRoute>>>
 BgpServiceBase::co_getOriginatedRoutes() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2895,7 +2906,7 @@ BgpServiceBase::co_getOriginatedRoutes() {
 }
 
 // changeList
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getChangeListEntries(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2931,7 +2942,7 @@ BgpServiceBase::co_getChangeListEntries(TBgpAfi afi) {
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getShadowRibEntries(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -2967,7 +2978,7 @@ BgpServiceBase::co_getShadowRibEntries(TBgpAfi afi) {
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceBase::co_getShadowRibEntriesCanonical(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -3005,7 +3016,7 @@ BgpServiceBase::co_getShadowRibEntriesCanonical(TBgpAfi afi) {
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<TCanonicalRibState>>
+folly::coro::movable_task<std::unique_ptr<TCanonicalRibState>>
 BgpServiceBase::co_getChangeListEntriesCanonical(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -3043,7 +3054,7 @@ BgpServiceBase::co_getChangeListEntriesCanonical(TBgpAfi afi) {
   co_return std::make_unique<TCanonicalRibState>();
 }
 
-folly::coro::Task<std::unique_ptr<
+folly::coro::movable_task<std::unique_ptr<
     std::vector<facebook::neteng::fboss::bgp::thrift::TPeerEgressStats>>>
 BgpServiceBase::co_getPeerEgressStats() {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3082,7 +3093,7 @@ BgpServiceBase::co_getPeerEgressStats() {
   co_return std::make_unique<std::vector<TPeerEgressStats>>();
 }
 
-folly::coro::Task<std::unique_ptr<TGetUpdateGroupSummariesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetUpdateGroupSummariesResponse>>
 BgpServiceBase::co_getUpdateGroupSummaries() {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -3119,7 +3130,7 @@ BgpServiceBase::co_getUpdateGroupSummaries() {
   co_return std::make_unique<TGetUpdateGroupSummariesResponse>();
 }
 
-folly::coro::Task<std::unique_ptr<TGetUpdateGroupInfoResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetUpdateGroupInfoResponse>>
 BgpServiceBase::co_getUpdateGroupInfo(
     std::unique_ptr<TGetUpdateGroupInfoRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3168,7 +3179,7 @@ BgpServiceBase::co_getUpdateGroupInfo(
 }
 
 // bgp table
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getRibEntries(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
@@ -3207,7 +3218,7 @@ BgpServiceBase::co_getRibEntries(TBgpAfi afi) {
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<TFibOutTable>>
+folly::coro::movable_task<std::unique_ptr<TFibOutTable>>
 BgpServiceBase::co_getFibOutPrefix(
     std::unique_ptr<TFibOutPrefixRequest> request) {
   // LogThriftCall accepts and handles a null request context.
@@ -3254,7 +3265,7 @@ BgpServiceBase::co_getFibOutPrefix(
   co_yield folly::coro::co_error(std::runtime_error(message));
 }
 
-folly::coro::Task<std::unique_ptr<TRibSummary>>
+folly::coro::movable_task<std::unique_ptr<TRibSummary>>
 BgpServiceBase::co_getRibSummary(TBgpAfi afi) {
   auto log = LOG_THRIFT_CALL(DBG2);
   /*
@@ -3302,7 +3313,7 @@ BgpServiceBase::co_getRibSummary(TBgpAfi afi) {
   co_return emptySummary();
 }
 
-folly::coro::Task<std::unique_ptr<TFibNexthopDatabase>>
+folly::coro::movable_task<std::unique_ptr<TFibNexthopDatabase>>
 BgpServiceBase::co_getFibNexthopDatabase() {
   // LogThriftCall accepts and handles a null request context.
   // @lint-ignore NULLSAFECLANG nullable-argument
@@ -3346,7 +3357,7 @@ BgpServiceBase::co_getFibNexthopDatabase() {
   co_yield folly::coro::co_error(std::runtime_error(message));
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getRibPrefix(std::unique_ptr<std::string> prefix) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || prefix == nullptr) {
@@ -3386,7 +3397,7 @@ BgpServiceBase::co_getRibPrefix(std::unique_ptr<std::string> prefix) {
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getRibSubprefixes(std::unique_ptr<std::string> prefix) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_ || prefix == nullptr) {
@@ -3426,7 +3437,7 @@ BgpServiceBase::co_getRibSubprefixes(std::unique_ptr<std::string> prefix) {
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getRibEntriesForCommunity(
     TBgpAfi afi,
     std::unique_ptr<std::string> community) {
@@ -3481,7 +3492,7 @@ BgpServiceBase::co_getRibEntriesForCommunity(
   co_return std::make_unique<std::vector<TRibEntry>>();
 }
 
-folly::coro::Task<std::unique_ptr<std::vector<TRibEntry>>>
+folly::coro::movable_task<std::unique_ptr<std::vector<TRibEntry>>>
 BgpServiceBase::co_getRibEntriesForCommunities(
     TBgpAfi afi,
     std::unique_ptr<std::vector<std::string>> communities) {
@@ -3541,7 +3552,8 @@ BgpServiceBase::co_getRibEntriesForCommunities(
 }
 
 template <typename Read>
-folly::coro::Task<std::invoke_result_t<Read&>> BgpServiceBase::co_runVrfRead(
+folly::coro::movable_task<std::invoke_result_t<Read&>>
+BgpServiceBase::co_runVrfRead(
     std::string_view method,
     VrfId vrfId,
     folly::EventBase& evb,
@@ -3581,7 +3593,7 @@ folly::coro::Task<std::invoke_result_t<Read&>> BgpServiceBase::co_runVrfRead(
 }
 
 template <typename Read>
-folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+folly::coro::movable_task<std::invoke_result_t<Read&, VrfId>>
 BgpServiceBase::co_readInRibVrf(
     std::string_view method,
     VrfId vrfId,
@@ -3600,7 +3612,7 @@ BgpServiceBase::co_readInRibVrf(
 }
 
 template <typename Read>
-folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+folly::coro::movable_task<std::invoke_result_t<Read&, VrfId>>
 BgpServiceBase::co_readInPeerManagerVrf(
     std::string_view method,
     VrfId vrfId,
@@ -3618,7 +3630,7 @@ BgpServiceBase::co_readInPeerManagerVrf(
       });
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibEntriesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibEntriesResponse>>
 BgpServiceBase::co_getRibEntriesInVrf(
     std::unique_ptr<TGetRibEntriesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3631,7 +3643,7 @@ BgpServiceBase::co_getRibEntriesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibPrefixResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibPrefixResponse>>
 BgpServiceBase::co_getRibPrefixInVrf(
     std::unique_ptr<TGetRibPrefixRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3646,7 +3658,7 @@ BgpServiceBase::co_getRibPrefixInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibSubprefixesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibSubprefixesResponse>>
 BgpServiceBase::co_getRibSubprefixesInVrf(
     std::unique_ptr<TGetRibSubprefixesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3661,7 +3673,7 @@ BgpServiceBase::co_getRibSubprefixesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibEntriesForCommunityResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibEntriesForCommunityResponse>>
 BgpServiceBase::co_getRibEntriesForCommunityInVrf(
     std::unique_ptr<TGetRibEntriesForCommunityRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3684,7 +3696,7 @@ BgpServiceBase::co_getRibEntriesForCommunityInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibSummaryResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibSummaryResponse>>
 BgpServiceBase::co_getRibSummaryInVrf(
     std::unique_ptr<TGetRibSummaryRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3697,7 +3709,7 @@ BgpServiceBase::co_getRibSummaryInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetFibOutPrefixResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetFibOutPrefixResponse>>
 BgpServiceBase::co_getFibOutPrefixInVrf(
     std::unique_ptr<TGetFibOutPrefixRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3711,7 +3723,7 @@ BgpServiceBase::co_getFibOutPrefixInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetFibNexthopDatabaseResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetFibNexthopDatabaseResponse>>
 BgpServiceBase::co_getFibNexthopDatabaseInVrf(
     std::unique_ptr<TGetFibNexthopDatabaseRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3728,7 +3740,7 @@ BgpServiceBase::co_getFibNexthopDatabaseInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetNexthopInfosResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetNexthopInfosResponse>>
 BgpServiceBase::co_getNexthopInfosInVrf(
     std::unique_ptr<TGetNexthopInfosRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3770,7 +3782,7 @@ BgpServiceBase::co_getNexthopInfosInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetOriginatedRoutesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetOriginatedRoutesResponse>>
 BgpServiceBase::co_getOriginatedRoutesInVrf(
     std::unique_ptr<TGetOriginatedRoutesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3782,7 +3794,7 @@ BgpServiceBase::co_getOriginatedRoutesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetNumPrefixesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetNumPrefixesResponse>>
 BgpServiceBase::co_getNumPrefixesInVrf(
     std::unique_ptr<TGetNumPrefixesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3794,7 +3806,7 @@ BgpServiceBase::co_getNumPrefixesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetShadowRibEntriesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetShadowRibEntriesResponse>>
 BgpServiceBase::co_getShadowRibEntriesInVrf(
     std::unique_ptr<TGetShadowRibEntriesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3807,7 +3819,7 @@ BgpServiceBase::co_getShadowRibEntriesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetChangeListEntriesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetChangeListEntriesResponse>>
 BgpServiceBase::co_getChangeListEntriesInVrf(
     std::unique_ptr<TGetChangeListEntriesRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3822,7 +3834,7 @@ BgpServiceBase::co_getChangeListEntriesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetRibVersionResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetRibVersionResponse>>
 BgpServiceBase::co_getRibVersionInVrf(
     std::unique_ptr<TGetRibVersionRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3834,7 +3846,7 @@ BgpServiceBase::co_getRibVersionInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetUpdateGroupSummariesResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetUpdateGroupSummariesResponse>>
 BgpServiceBase::co_getUpdateGroupSummariesInVrf(
     std::unique_ptr<TGetUpdateGroupSummariesInVrfRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3848,7 +3860,7 @@ BgpServiceBase::co_getUpdateGroupSummariesInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetUpdateGroupInfoResponse>>
+folly::coro::movable_task<std::unique_ptr<TGetUpdateGroupInfoResponse>>
 BgpServiceBase::co_getUpdateGroupInfoInVrf(
     std::unique_ptr<TGetUpdateGroupInfoInVrfRequest> request) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3865,8 +3877,8 @@ BgpServiceBase::co_getUpdateGroupInfoInVrf(
   co_return response;
 }
 
-folly::coro::Task<std::unique_ptr<TGetVrfsResponse>> BgpServiceBase::co_getVrfs(
-    std::unique_ptr<TGetVrfsRequest> /* request */) {
+folly::coro::movable_task<std::unique_ptr<TGetVrfsResponse>>
+BgpServiceBase::co_getVrfs(std::unique_ptr<TGetVrfsRequest> /* request */) {
   auto log = LOG_THRIFT_CALL(DBG2);
   if (exitInitiated_) {
     co_yield folly::coro::co_error(
@@ -3935,7 +3947,8 @@ void BgpServiceBase::getMonitoredQueueSizes(
   decrRequestsInExecution();
 }
 
-folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TNexthopInfo>>
+folly::coro::movable_task<
+    std::unique_ptr<neteng::fboss::bgp::thrift::TNexthopInfo>>
 BgpServiceBase::co_getNexthopInfoForNexthop(
     std::unique_ptr<std::string> nexthop) {
   auto log = LOG_THRIFT_CALL(DBG2);
@@ -3989,7 +4002,7 @@ BgpServiceBase::co_getNexthopInfoForNexthop(
   co_return std::make_unique<neteng::fboss::bgp::thrift::TNexthopInfo>();
 }
 
-folly::coro::Task<
+folly::coro::movable_task<
     std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::TNexthopInfo>>>
 BgpServiceBase::co_getNexthopInfos(
     std::unique_ptr<std::vector<std::string>> nexthops) {
@@ -4073,7 +4086,7 @@ BgpServiceBase::co_getNexthopInfos(
  * required the same full Adj-RIB walk as getAttributeStats(), so this handler
  * intentionally returns an empty response without dispatching to PeerManager.
  */
-folly::coro::Task<std::unique_ptr<TAttributeStats>>
+folly::coro::movable_task<std::unique_ptr<TAttributeStats>>
 BgpServiceBase::co_getAttributeStatsFiltered(
     std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TAttributeStatsFilter>
     /*filter*/) {
@@ -4162,7 +4175,7 @@ std::vector<folly::IPAddress> toPeerAddrs(
 }
 } // namespace
 
-folly::coro::Task<void> BgpServiceBase::co_clearCounters(
+folly::coro::movable_task<void> BgpServiceBase::co_clearCounters(
     std::unique_ptr<std::vector<std::string>> peers) {
   auto log = LOG_THRIFT_CALL(INFO);
   if (exitInitiated_) {

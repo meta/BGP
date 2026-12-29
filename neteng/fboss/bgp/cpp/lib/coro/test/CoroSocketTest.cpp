@@ -65,7 +65,7 @@ TEST(CoroSocket, IOAndMessagingExample) {
    * timeout event
    */
   auto client = [](EventBase& evb,
-                   SocketAddress const& serverAddr) -> Task<bool> {
+                   SocketAddress const& serverAddr) -> movable_task<bool> {
     XLOGF(DBG1, "Connecting to {}", serverAddr.describe());
 
     auto cs = co_await folly::coro::Transport::newConnectedSocket(
@@ -74,7 +74,7 @@ TEST(CoroSocket, IOAndMessagingExample) {
     // This combines output from socket reader and timeout event generator
     CoroQueue<std::variant<bool, size_t>> queue;
 
-    auto sockReader = [&]() -> coro::Task<void> {
+    auto sockReader = [&]() -> coro::movable_task<void> {
       auto ex = co_await coro::co_current_executor;
       std::array<uint8_t, kSize> buf;
       co_await futures::sleep(10ms).via(ex);
@@ -83,7 +83,7 @@ TEST(CoroSocket, IOAndMessagingExample) {
       co_await queue.push(len);
     };
 
-    auto timeoutWaiter = [&]() -> coro::Task<void> {
+    auto timeoutWaiter = [&]() -> coro::movable_task<void> {
       auto ex = co_await coro::co_current_executor;
       co_await futures::sleep(5ms).via(ex);
       co_await queue.push(true);
@@ -113,7 +113,7 @@ TEST(CoroSocket, IOAndMessagingExample) {
     co_return len == kSize;
   };
 
-  auto server = [](ServerSocket& css) -> Task<void> {
+  auto server = [](ServerSocket& css) -> movable_task<void> {
     auto sock = co_await css.accept();
     std::array<uint8_t, kSize> buf;
     memset(buf.data(), 'a', kSize);
@@ -211,7 +211,7 @@ TEST_F(FiberSocketFixture, ReadWritePair) {
   auto serverAddr = css.getAsyncServerSocket()->getAddress();
 
   auto client = [](EventBase& evb,
-                   SocketAddress const& serverAddr) -> Task<bool> {
+                   SocketAddress const& serverAddr) -> movable_task<bool> {
     auto cs = co_await folly::coro::Transport::newConnectedSocket(
         &evb, serverAddr, 0ms);
     std::array<uint8_t, kBlockSize> buf;
@@ -220,7 +220,7 @@ TEST_F(FiberSocketFixture, ReadWritePair) {
     co_return len == buf.size();
   };
 
-  auto server = [](ServerSocket& css) -> Task<void> {
+  auto server = [](ServerSocket& css) -> movable_task<void> {
     auto sock = co_await css.accept();
     std::array<uint8_t, kBlockSize> buf;
     memset(buf.data(), 'a', kBlockSize);
@@ -268,7 +268,7 @@ TEST(CoroSocket, ZmqAndCoroPipeline) {
   auto tcpZmqClient =
       [](EventBase& evb,
          SocketAddress const& serverAddr,
-         fbzmq::Socket<ZMQ_REQ, fbzmq::ZMQ_CLIENT>& req) -> Task<bool> {
+         fbzmq::Socket<ZMQ_REQ, fbzmq::ZMQ_CLIENT>& req) -> movable_task<bool> {
     auto cs = co_await folly::coro::Transport::newConnectedSocket(
         &evb, serverAddr, 0ms);
     std::array<uint8_t, kBlockSize> buf;
@@ -287,7 +287,8 @@ TEST(CoroSocket, ZmqAndCoroPipeline) {
   };
 
   // server simply writes random string to connected client
-  auto tcpServer = [](ServerSocket& css, const std::string& str) -> Task<void> {
+  auto tcpServer = [](ServerSocket& css,
+                      const std::string& str) -> movable_task<void> {
     auto sock = co_await css.accept();
     co_await sock->write(folly::ByteRange(folly::StringPiece(str)));
     css.close();
@@ -296,7 +297,7 @@ TEST(CoroSocket, ZmqAndCoroPipeline) {
   // zmq receives string and compares to expected
   auto zmqServer = [](EventBase& evb,
                       fbzmq::Socket<ZMQ_REP, fbzmq::ZMQ_SERVER>& rep,
-                      const std::string& str) -> Task<bool> {
+                      const std::string& str) -> movable_task<bool> {
     auto rcvd = co_await rep.recvOneCoro();
     co_return str == rcvd.value().read<std::string>().value();
   };

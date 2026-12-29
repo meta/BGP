@@ -405,7 +405,7 @@ class AdjRib : boost::noncopyable,
 
   virtual ~AdjRib();
 
-  virtual folly::coro::Task<void> stop() noexcept;
+  virtual folly::coro::movable_task<void> stop() noexcept;
 
   /*
    * Clean up GR state (timers and stale routes) without joining the
@@ -418,7 +418,7 @@ class AdjRib : boost::noncopyable,
    * @param isDaemonShutdown When true, skips cleanupStaleRoutes() because
    *        RIB is already stopped and nonCancellablePush would hang.
    */
-  virtual folly::coro::Task<void> cleanupGrState(
+  virtual folly::coro::movable_task<void> cleanupGrState(
       bool isDaemonShutdown) noexcept;
 
   /*
@@ -803,7 +803,8 @@ class AdjRib : boost::noncopyable,
    * 2. Ingress RouteFilterPolicy is updated.
    * 3. Ingress routing policy is updated.
    */
-  folly::coro::Task<void> processAdjRibReEvaluation(RibPauseResumeCause cause);
+  folly::coro::movable_task<void> processAdjRibReEvaluation(
+      RibPauseResumeCause cause);
 
   /*
    * Build and enqueue a Route Refresh message for an explicit AFI. Returns
@@ -958,7 +959,8 @@ class AdjRib : boost::noncopyable,
    * Returns pair of bool (whether write was blocked) and uint16_t (number of
    * EoRs sent) Called by AdjRibOutGroup after group packing list is drained
    */
-  folly::coro::Task<std::pair<bool, uint16_t>> sendPendingEoRs() noexcept;
+  folly::coro::movable_task<std::pair<bool, uint16_t>>
+  sendPendingEoRs() noexcept;
 
   /**
    * @brief Per-peer bookkeeping after all of the peer's egress EoR PDUs are
@@ -1707,7 +1709,7 @@ class AdjRib : boost::noncopyable,
       bool isNexthopSetByPolicy = false) noexcept;
 
   // Ensure asyncScope_ is initialized
-  folly::coro::Task<void> ensureAsyncScopeInitialized() noexcept;
+  folly::coro::movable_task<void> ensureAsyncScopeInitialized() noexcept;
 
   // Get the ingress policy name
   inline const std::optional<std::string>& getIngressPolicyName() const {
@@ -1783,7 +1785,7 @@ class AdjRib : boost::noncopyable,
   void transitionPeerUpdateState() noexcept;
 
   // Called when BGP session is terminated
-  folly::coro::Task<void> sessionTerminated(
+  folly::coro::movable_task<void> sessionTerminated(
       const nettools::bgplib::FiberBgpPeer::BgpSessionStop&
           sessionStop) noexcept;
 
@@ -1832,7 +1834,7 @@ class AdjRib : boost::noncopyable,
   /*******************************************************************************
    *             Start   -    AdjRibIn functionality
    *******************************************************************************/
-  folly::coro::Task<void> processPeerMessageLoop(
+  folly::coro::movable_task<void> processPeerMessageLoop(
       std::shared_ptr<folly::coro::Baton> terminateBaton) noexcept;
 
   const AdjRibEntry* FOLLY_NULLABLE getStaleRibInEntry(
@@ -1883,12 +1885,12 @@ class AdjRib : boost::noncopyable,
           groupAnnouncedPrefixes);
 
   // Send bgp of a set of prefixes and attrs
-  folly::coro::Task<void> sendRibInAnnouncement(
+  folly::coro::movable_task<void> sendRibInAnnouncement(
       const PrefixPathIds& pfxPathIds,
       const std::shared_ptr<const BgpPath>& attrs) noexcept;
 
   // Send RibInWithdrawal of a set of prefixes
-  folly::coro::Task<void> sendRibInWithdrawal(
+  folly::coro::movable_task<void> sendRibInWithdrawal(
       const PrefixPathIds& pfxPathIds) noexcept;
 
   /*
@@ -1917,20 +1919,20 @@ class AdjRib : boost::noncopyable,
       folly::not_null<AdjRibEntry*> adjRibEntry);
 
   // Process v4, v6 announced route
-  folly::coro::Task<void> processPeerAnnounced(
+  folly::coro::movable_task<void> processPeerAnnounced(
       const std::vector<nettools::bgplib::RiggedIPPrefix>& prefixes,
       const std::shared_ptr<BgpPath>& attrs) noexcept;
 
   // Process v4, v6 withdrawn route
-  folly::coro::Task<void> processPeerWithdrawn(
+  folly::coro::movable_task<void> processPeerWithdrawn(
       const std::vector<nettools::bgplib::RiggedIPPrefix>& prefixes) noexcept;
 
   // process a single Bgp update2
-  folly::coro::Task<void> processPeerUpdate(
+  folly::coro::movable_task<void> processPeerUpdate(
       const nettools::bgplib::BgpUpdate2& update) noexcept;
 
   // process BgpEndOfRib
-  folly::coro::Task<void> processPeerEoR(
+  folly::coro::movable_task<void> processPeerEoR(
       const nettools::bgplib::BgpEndOfRib& eor) noexcept;
 
   // Process BgpRouteRefresh received from the peer.
@@ -1958,7 +1960,7 @@ class AdjRib : boost::noncopyable,
    * Cleanup all stale routes — runs collectStaleRoutes()
    * + pushStaleWithdrawal().
    */
-  folly::coro::Task<void> cleanupStaleRoutes(
+  folly::coro::movable_task<void> cleanupStaleRoutes(
       bool isGrHelperMode = true) noexcept;
 
   /*
@@ -1973,7 +1975,7 @@ class AdjRib : boost::noncopyable,
    * detached timer callbacks; tracked via pendingRibInPushes_ and drained in
    * stop() before AdjRib tear-down so this->ribInQ_ access is always valid.
    */
-  folly::coro::Task<void> pushStaleWithdrawal(
+  folly::coro::movable_task<void> pushStaleWithdrawal(
       RibInWithdrawal withdrawal) noexcept;
 
   /*
@@ -1988,7 +1990,7 @@ class AdjRib : boost::noncopyable,
    * Uses a two-pass approach since RadixTree doesn't support deletion during
    * iteration: first collects stale prefixes, then deletes them in batches.
    */
-  folly::coro::Task<void> cleanupStaleRoutesInPlace(
+  folly::coro::movable_task<void> cleanupStaleRoutesInPlace(
       bool isGrHelperMode = true) noexcept;
 
   // Try deleting a ribInEntry
@@ -2149,7 +2151,7 @@ class AdjRib : boost::noncopyable,
    * a bit in the existing tree instead of using a separate tree adjRibInStale_.
    */
   template <typename Coro>
-  folly::coro::Task<void> forEachAdjRibInEntry(
+  folly::coro::movable_task<void> forEachAdjRibInEntry(
       Coro&& coroutine,
       bool evaluateStale = false);
 
@@ -2158,7 +2160,7 @@ class AdjRib : boost::noncopyable,
    * the golden prefix policy when BGP++ enters safe mode during prefix overload
    * scenarios.
    */
-  folly::coro::Task<void> processAdjRibReEvaluationForSafeMode();
+  folly::coro::movable_task<void> processAdjRibReEvaluationForSafeMode();
 
   /**
    * @brief: Re-evaluates all prefixes (stale and non-stale) in AdjRibIn when
@@ -2173,7 +2175,7 @@ class AdjRib : boost::noncopyable,
    * 1. Ingress route filter policy (if configured)
    * 2. Ingress routing policy (if configured and route passes filter)
    */
-  folly::coro::Task<void> processAdjRibReEvaluationForPolicyChange();
+  folly::coro::movable_task<void> processAdjRibReEvaluationForPolicyChange();
 
   /**
    * @brief: Re-evaluate AdjRibIn entries with updated policy configuration.
@@ -2189,7 +2191,7 @@ class AdjRib : boost::noncopyable,
    * TODO: Remove evaluateStale once stale prefixes are identified by
    * a bit in the existing tree instead of using a separate tree adjRibInStale_.
    */
-  folly::coro::Task<void> reEvaluateAdjRibEntriesWithUpdatedPolicy(
+  folly::coro::movable_task<void> reEvaluateAdjRibEntriesWithUpdatedPolicy(
       bool evaluateStale = false);
 
   /**
@@ -2199,7 +2201,7 @@ class AdjRib : boost::noncopyable,
    * after policy evaluation is complete. It handles both withdrawal and
    * announcement updates.
    */
-  folly::coro::Task<void> sendRibInUpdates(
+  folly::coro::movable_task<void> sendRibInUpdates(
       const PrefixPathIds& withdrawnPfxPathIds,
       const folly::F14NodeMap<std::shared_ptr<const BgpPath>, PrefixPathIds>&
           groupAnnouncedPrefixes);
@@ -2369,7 +2371,7 @@ class AdjRib : boost::noncopyable,
    * @details: Returns true if the queue was blocked when we called this method.
    * Returns false if the queue was not blocked when we called this method.
    */
-  folly::coro::Task<bool> waitForQueueSpace() noexcept;
+  folly::coro::movable_task<bool> waitForQueueSpace() noexcept;
 
   /**
    * @brief: Write UPDATE and maybe EOR to adjRibOutQueue_ by draining
@@ -2382,7 +2384,8 @@ class AdjRib : boost::noncopyable,
    *
    * This task can only be run one at a time.
    */
-  folly::coro::Task<void> sendBgpUpdates(bool tryPullNewChangeItems) noexcept;
+  folly::coro::movable_task<void> sendBgpUpdates(
+      bool tryPullNewChangeItems) noexcept;
 
   /*
    * Deferred push coroutine — waits for queue space then pushes.
@@ -2390,7 +2393,7 @@ class AdjRib : boost::noncopyable,
    * RAII guard calls markPeerUnblocked on completion.
    * onResolved (optional) runs once, only on a successful push.
    */
-  folly::coro::Task<void> deferredPushToPeer(
+  folly::coro::movable_task<void> deferredPushToPeer(
       nettools::bgplib::FiberBgpPeer::InputMessageT message,
       std::shared_ptr<AdjRib> self,
       folly::Function<void() noexcept> onResolved = {}) noexcept;
@@ -3147,7 +3150,7 @@ class AdjRib : boost::noncopyable,
    * is enabled. This allows synchronization between policy re-evaluation
    * and peer message processing.
    */
-  folly::coro::Task<void> waitForTreeAccessSemaphore();
+  folly::coro::movable_task<void> waitForTreeAccessSemaphore();
 
   /**
    * @brief Conditionally signal the tree access semaphore

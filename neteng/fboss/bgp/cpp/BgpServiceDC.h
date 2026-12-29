@@ -37,53 +37,54 @@ class BgpServiceDC : public BgpServiceBase {
       bool enable_thrift_protection);
   ~BgpServiceDC() override = default;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getRibEntriesCanonical(neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getRibPrefixCanonical(std::unique_ptr<std::string> prefix) override;
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getRibEntriesForCommunitiesCanonical(
       neteng::fboss::bgp_attr::TBgpAfi afi,
       std::unique_ptr<std::vector<std::string>> communities) override;
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getRibEntriesForCommunityCanonical(
       neteng::fboss::bgp_attr::TBgpAfi afi,
       std::unique_ptr<std::string> community) override;
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getRibSubprefixesCanonical(std::unique_ptr<std::string> prefix) override;
 
   /**
    * [RibPolicy] aggregate getter/clear
    */
-  folly::coro::Task<std::unique_ptr<rib_policy::TRibPolicy>> co_getRibPolicy()
-      override;
+  folly::coro::movable_task<std::unique_ptr<rib_policy::TRibPolicy>>
+  co_getRibPolicy() override;
 
-  folly::coro::Task<void> co_clearRibPolicy() override;
+  folly::coro::movable_task<void> co_clearRibPolicy() override;
 
   /**
    * [Route Attribute Policy]
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setRouteAttributePolicy(
       std::unique_ptr<rib_policy::TRouteAttributePolicy> policy) override;
 
-  folly::coro::Task<std::unique_ptr<rib_policy::TRouteAttributePolicy>>
+  folly::coro::movable_task<std::unique_ptr<rib_policy::TRouteAttributePolicy>>
   co_getRouteAttributePolicy() override;
 
-  folly::coro::Task<void> co_clearRouteAttributePolicy() override;
+  folly::coro::movable_task<void> co_clearRouteAttributePolicy() override;
 
   /**
    * [Golden Prefixes Policy]
    */
-  folly::coro::Task<bool> co_getIsSafeModeOn() override;
-  folly::coro::Task<void> co_removeSafeModeFile() override;
-  folly::coro::Task<
+  folly::coro::movable_task<bool> co_getIsSafeModeOn() override;
+  folly::coro::movable_task<void> co_removeSafeModeFile() override;
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TGoldenPrefixesPolicyStatus>>
   co_getGoldenPrefixesPolicyStatus() override;
   int64_t getGoldenVipsCount() override;
@@ -92,14 +93,15 @@ class BgpServiceDC : public BgpServiceBase {
    * [Path Selection Policy — FILE_MODE gating]
    * Override base to reject Thrift-based CPS updates when FILE_MODE is active.
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setPathSelectionPolicy(
       std::unique_ptr<rib_policy::TPathSelectionPolicy> policy) override;
 
-  folly::coro::Task<std::unique_ptr<rib_policy::TPathSelectionPolicy>>
+  folly::coro::movable_task<std::unique_ptr<rib_policy::TPathSelectionPolicy>>
   co_getPathSelectionPolicy() override;
 
-  folly::coro::Task<void> co_clearPathSelectionPolicy() override;
+  folly::coro::movable_task<void> co_clearPathSelectionPolicy() override;
 
   /**
    * [Path Selection Policy — File Mode]
@@ -107,10 +109,12 @@ class BgpServiceDC : public BgpServiceBase {
    * Reads CpsPolicyArtifact, syncs dryrun mode, and applies policy if
    * dryrun=false (FILE_MODE).
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setCpsPolicyFromFile() override;
 
-  folly::coro::Task<std::unique_ptr<std::vector<rib_policy::TPathSelector>>>
+  folly::coro::movable_task<
+      std::unique_ptr<std::vector<rib_policy::TPathSelector>>>
   co_getActivePathSelectionCriteria(
       std::unique_ptr<std::vector<std::string>> prefixes) override;
 
@@ -118,11 +122,12 @@ class BgpServiceDC : public BgpServiceBase {
    * [Route Filter Policy — FILE_MODE gating]
    * Override base to reject Thrift-based CRF updates when FILE_MODE is active.
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setRouteFilterPolicy(
       std::unique_ptr<rib_policy::TRouteFilterPolicy> policy) override;
 
-  folly::coro::Task<void> co_clearRouteFilterPolicy() override;
+  folly::coro::movable_task<void> co_clearRouteFilterPolicy() override;
 
   /**
    * [Route Filter Policy — File Mode]
@@ -130,24 +135,26 @@ class BgpServiceDC : public BgpServiceBase {
    * Reads CrfPolicyArtifact, syncs dryrun mode, and applies policy if
    * dryrun=false (FILE_MODE).
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setCrfPolicyFromFile() override;
 
-  folly::coro::Task<void> co_clearIngressEgressRouteFiltersPolicy() override;
-  folly::coro::Task<void> co_clearGoldenPrefixesPolicy() override;
-  folly::coro::Task<std::unique_ptr<std::map<std::string, int>>>
+  folly::coro::movable_task<void> co_clearIngressEgressRouteFiltersPolicy()
+      override;
+  folly::coro::movable_task<void> co_clearGoldenPrefixesPolicy() override;
+  folly::coro::movable_task<std::unique_ptr<std::map<std::string, int>>>
   co_getGoldenPrefixSubnetCounts() override;
 
   /**
    * [Partial Drain]
    */
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TPartialDrainStatus>>
   co_getPartialDrainStatus() override;
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TPartialDrainState>>
   co_getPartialDrainState() override;
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<neteng::fboss::bgp::thrift::TPartiallyDrainedPrefix>>>
   co_getPartiallyDrainedPrefixes() override;
 
@@ -155,11 +162,11 @@ class BgpServiceDC : public BgpServiceBase {
    * [Controller Routes] DC-only RPCs. Not declared in BgpServiceBase, so a
    * non-DC binary (e.g. BB) returns Thrift's default "unimplemented" error.
    */
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<neteng::fboss::bgp::thrift::TControllerRouteState>>
   co_getControllerRoutes(int32_t vrfId) override;
 
-  folly::coro::Task<void> co_applyControllerRouteDelta(
+  folly::coro::movable_task<void> co_applyControllerRouteDelta(
       int32_t vrfId,
       std::unique_ptr<neteng::fboss::bgp::thrift::TControllerRouteDelta> delta)
       override;

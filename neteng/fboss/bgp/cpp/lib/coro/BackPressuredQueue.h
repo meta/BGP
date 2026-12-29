@@ -121,12 +121,12 @@ class BackPressuredQueue {
     return *this;
   }
 
-  folly::coro::Task<void> push(T&& val) noexcept {
+  folly::coro::movable_task<void> push(T&& val) noexcept {
     PUSH_IMPL(CANCELLABLE_SEMAPHORE_WAIT(pushRequestQueue_););
   }
 
   // asynchronous push for coro, no cancellation
-  folly::coro::Task<void> nonCancellablePush(T&& val) noexcept {
+  folly::coro::movable_task<void> nonCancellablePush(T&& val) noexcept {
     PUSH_IMPL(
         /*
          * co_wait itself can be cancelled. Therefore we need to use a dummy
@@ -159,7 +159,7 @@ class BackPressuredQueue {
     dataQueueReadSem_.signal();
   }
 
-  folly::coro::Task<T> pop() {
+  folly::coro::movable_task<T> pop() {
     // wait until something to pop
     CANCELLABLE_SEMAPHORE_WAIT(dataQueueReadSem_);
 

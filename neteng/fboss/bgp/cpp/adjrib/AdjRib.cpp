@@ -533,7 +533,7 @@ std::vector<CIDRNetwork> AdjRib::getAllPrefixes() noexcept {
   return prefixes;
 }
 
-folly::coro::Task<void> AdjRib::ensureAsyncScopeInitialized() noexcept {
+folly::coro::movable_task<void> AdjRib::ensureAsyncScopeInitialized() noexcept {
   if (!asyncScope_ || asyncScope_->isScopeCancellationRequested()) {
     if (asyncScope_) {
       co_await asyncScope_->joinAsync();
@@ -821,7 +821,7 @@ void AdjRib::setDaemonShutdown() noexcept {
 }
 
 // Called when a session terminated with a peer
-folly::coro::Task<void> AdjRib::sessionTerminated(
+folly::coro::movable_task<void> AdjRib::sessionTerminated(
     const FiberBgpPeer::BgpSessionStop& sessionStop) noexcept {
   XLOGF(
       INFO,
@@ -1088,7 +1088,8 @@ folly::coro::Task<void> AdjRib::sessionTerminated(
   co_return;
 }
 
-folly::coro::Task<void> AdjRib::cleanupGrState(bool isDaemonShutdown) noexcept {
+folly::coro::movable_task<void> AdjRib::cleanupGrState(
+    bool isDaemonShutdown) noexcept {
   if (remoteGrRestartTimer_) {
     XLOGF(DBG1, "Stopping remoteGrRestart Timer for {}", getPeerName());
     if (!isDaemonShutdown) {
@@ -1118,7 +1119,7 @@ folly::coro::Task<void> AdjRib::cleanupGrState(bool isDaemonShutdown) noexcept {
   co_return;
 }
 
-folly::coro::Task<void> AdjRib::stop() noexcept {
+folly::coro::movable_task<void> AdjRib::stop() noexcept {
   co_await cleanupGrState(/*isDaemonShutdown=*/true);
 
   /*
@@ -1442,7 +1443,8 @@ void AdjRib::activateChangeListConsumer() noexcept {
      * first — important under scale when many peers flap simultaneously.
      */
     co_withExecutor(
-        &evb_, folly::coro::co_invoke([this]() -> folly::coro::Task<void> {
+        &evb_,
+        folly::coro::co_invoke([this]() -> folly::coro::movable_task<void> {
           if (isDaemonShutdown_) {
             co_return;
           }

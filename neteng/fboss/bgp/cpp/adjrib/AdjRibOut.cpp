@@ -289,7 +289,7 @@ bool AdjRib::scheduleDeferredPushToPeer(
   return true;
 }
 
-folly::coro::Task<void> AdjRib::deferredPushToPeer(
+folly::coro::movable_task<void> AdjRib::deferredPushToPeer(
     nettools::bgplib::FiberBgpPeer::InputMessageT message,
     std::shared_ptr<AdjRib> self,
     folly::Function<void() noexcept> onResolved) noexcept {
@@ -328,7 +328,7 @@ folly::coro::Task<void> AdjRib::deferredPushToPeer(
  * the semaphore in waitToPush will return with OperationCancelled,
  * and cancellation will be propagated upwards from the semaphore to callers.
  */
-folly::coro::Task<bool> AdjRib::waitForQueueSpace() noexcept {
+folly::coro::movable_task<bool> AdjRib::waitForQueueSpace() noexcept {
   /* Record if we experienced a write block when checking to wait. */
   bool writeBlocked = adjRibOutQueue_->isBlocked();
   if (writeBlocked) {
@@ -408,7 +408,7 @@ void AdjRib::reschedulePackingTimers() noexcept {
   }
 }
 
-folly::coro::Task<void> AdjRib::sendBgpUpdates(
+folly::coro::movable_task<void> AdjRib::sendBgpUpdates(
     bool tryPullNewChangeItems) noexcept {
   SCOPE_EXIT {
     sendCoroScheduled_ = false;
@@ -521,7 +521,7 @@ folly::coro::Task<void> AdjRib::sendBgpUpdates(
   co_return;
 }
 
-folly::coro::Task<std::pair<bool, uint16_t>>
+folly::coro::movable_task<std::pair<bool, uint16_t>>
 AdjRib::sendPendingEoRs() noexcept {
   XLOGF(INFO, "Sending EoR to peer {}", getPeerName());
   /* Check for asyncScope cancellation. */

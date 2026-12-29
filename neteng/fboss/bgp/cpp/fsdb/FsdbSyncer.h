@@ -354,7 +354,7 @@ class FsdbSyncer {
    * dequeuing another. Prefix updates accumulate until the queue drains or the
    * current batch has been open for 200 ms.
    */
-  folly::coro::Task<void> processCanonicalRibUpdates() noexcept;
+  folly::coro::movable_task<void> processCanonicalRibUpdates() noexcept;
 
   /**
    * Encode and submit one complete RIB-thread snapshot.

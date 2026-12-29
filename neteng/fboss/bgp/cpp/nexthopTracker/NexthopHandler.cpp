@@ -79,7 +79,8 @@ void NexthopHandler::disconnectOpenrFibAgent() {
   client_.reset();
 }
 
-folly::coro::Task<void> NexthopHandler::handleNextHopStatusStreamRoutine() {
+folly::coro::movable_task<void>
+NexthopHandler::handleNextHopStatusStreamRoutine() {
   XLOGF(
       INFO,
       "Starting nexthop status stream routine (vrf={})",
@@ -145,7 +146,7 @@ folly::coro::Task<void> NexthopHandler::handleNextHopStatusStreamRoutine() {
   co_return;
 }
 
-folly::coro::Task<void> NexthopHandler::handleStream(
+folly::coro::movable_task<void> NexthopHandler::handleStream(
     folly::coro::AsyncGenerator<openr::thrift::StreamNextHopStatusResponse&&>
         asyncGen) {
   while (auto update = co_await asyncGen.next()) {
@@ -172,7 +173,7 @@ folly::coro::Task<void> NexthopHandler::handleStream(
   }
 }
 
-folly::coro::Task<void> NexthopHandler::co_processUpdates(
+folly::coro::movable_task<void> NexthopHandler::co_processUpdates(
     const openr::thrift::StreamNextHopStatusResponse& response) {
   ScopedProfile profile("NexthopHandler::processUpdates");
   // Process the response
@@ -186,7 +187,7 @@ folly::coro::Task<void> NexthopHandler::co_processUpdates(
       convertFibAgentStatusToNexthopStatus(nexthopStatuses));
 }
 
-folly::coro::Task<void> NexthopHandler::co_updateCacheAndNotifyRib(
+folly::coro::movable_task<void> NexthopHandler::co_updateCacheAndNotifyRib(
     const std::vector<NexthopStatus>& updates) {
   auto statuses = nexthopCache_->addOrUpdateNextHopStatus(updates);
   if (!statuses.empty()) {

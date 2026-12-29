@@ -41,7 +41,7 @@ TEST(Queue, SingleProduceSingleConsumer) {
   ManualExecutor executor;
   constexpr int kSize = 100;
 
-  auto producer = [](CoroQueue<int>& queue) -> folly::coro::Task<void> {
+  auto producer = [](CoroQueue<int>& queue) -> folly::coro::movable_task<void> {
     for (int i = 0; i < kSize; i++) {
       co_await queue.push(i);
       XLOGF(DBG1, "pushed: {}", i);
@@ -69,7 +69,7 @@ TEST(Queue, LockStepProducerConsumer) {
 
   auto leftAgent =
       [](CoroQueue<int>& left_to_right,
-         CoroQueue<int>& right_to_left) -> folly::coro::Task<void> {
+         CoroQueue<int>& right_to_left) -> folly::coro::movable_task<void> {
     for (int i = 0; i < kSize; i++) {
       co_await left_to_right.push(i);
       XLOGF(DBG1, "left, pushed: {}", i);
@@ -81,7 +81,7 @@ TEST(Queue, LockStepProducerConsumer) {
 
   auto rightAgent =
       [](CoroQueue<int>& left_to_right,
-         CoroQueue<int>& right_to_left) -> folly::coro::Task<void> {
+         CoroQueue<int>& right_to_left) -> folly::coro::movable_task<void> {
     for (int i = 0; i < kSize; i++) {
       co_await right_to_left.push(i);
       XLOGF(DBG1, "right, pushed: {}", i);
@@ -115,7 +115,7 @@ TEST(Queue, MultiProduceMultiConsumer) {
   constexpr int kSize = 100;
   constexpr int kNumProducers = 16;
 
-  auto producer = [](CoroQueue<int>& queue) -> folly::coro::Task<void> {
+  auto producer = [](CoroQueue<int>& queue) -> folly::coro::movable_task<void> {
     for (int i = 0; i < kSize; i++) {
       co_await queue.push(i);
       XLOGF(DBG1, "pushed: {}", i);

@@ -64,7 +64,7 @@ HealthValidator::HealthValidator(
       nexthopHandler_(nexthopHandler),
       configManager_(std::move(configManager)) {}
 
-folly::coro::Task<THealthReport> HealthValidator::generateReport() {
+folly::coro::movable_task<THealthReport> HealthValidator::generateReport() {
   THealthReport report;
   auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::system_clock::now().time_since_epoch())
@@ -853,7 +853,8 @@ THealthCheckResult HealthValidator::evaluatePrefixLimitDrops(
   return result;
 }
 
-folly::coro::Task<TModuleHealthReport> HealthValidator::checkPeerManager() {
+folly::coro::movable_task<TModuleHealthReport>
+HealthValidator::checkPeerManager() {
   TModuleHealthReport report;
   report.category() = HealthCheckCategory::PEER_MANAGER;
   auto& checks = *report.checks();
@@ -1116,7 +1117,7 @@ HealthCheckStatus HealthValidator::classifyOriginatedRoutes(
 /* ────────────────────────────────────────────────────────────────
  * RIB checks (doc 1.6.x)
  * ──────────────────────────────────────────────────────────────── */
-folly::coro::Task<TModuleHealthReport> HealthValidator::checkRib() {
+folly::coro::movable_task<TModuleHealthReport> HealthValidator::checkRib() {
   TModuleHealthReport report;
   report.category() = HealthCheckCategory::RIB;
   auto& checks = *report.checks();

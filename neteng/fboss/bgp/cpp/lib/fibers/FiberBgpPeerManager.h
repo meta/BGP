@@ -750,7 +750,7 @@ class FiberBgpPeerManager
    * before mutating peer state, so callers on other threads (e.g. the thrift
    * handler BgpServiceBase::co_clearCounters) can simply co_await it.
    */
-  folly::coro::Task<void> co_clearSocketCounters(
+  folly::coro::movable_task<void> co_clearSocketCounters(
       const std::vector<folly::IPAddress>& peers);
 
   /*
@@ -833,7 +833,7 @@ class FiberBgpPeerManager
   void shutdownSession(const folly::CIDRNetwork& peerPrefix) noexcept;
 
  private:
-  folly::coro::Task<void> deleteTerminatedSessionTask(
+  folly::coro::movable_task<void> deleteTerminatedSessionTask(
       BgpPeerId peerId,
       uint64_t terminatedVersion,
       uint32_t expectedRemoteAs) noexcept;

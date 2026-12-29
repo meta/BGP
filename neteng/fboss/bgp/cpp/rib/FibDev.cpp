@@ -90,7 +90,7 @@ std::optional<FibOutRoute> FibDev::updateUnicastRoute(
                               : std::nullopt;
 }
 
-folly::coro::Task<void> FibDev::program(bool isSync, VrfId vrfId) {
+folly::coro::movable_task<void> FibDev::program(bool isSync, VrfId vrfId) {
   auto waitForAck = std::move(waitForAck_);
   waitForAck_ = std::make_unique<FibProgrammedPfxs>();
 

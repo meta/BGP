@@ -413,15 +413,15 @@ class FiberBgpPeer : public std::enable_shared_from_this<FiberBgpPeer>,
    *
    * Process ingress BGP messages depending on the state.
    */
-  folly::coro::Task<void> processIngressBgpMessageLoop() noexcept;
+  folly::coro::movable_task<void> processIngressBgpMessageLoop() noexcept;
 
   /*
    * [Outbound Processing]
    *
    * Process egress BGP messages received from adjRibOutQueue
    */
-  folly::coro::Task<void> processEgressBgpMessageLoop() noexcept;
-  folly::coro::Task<void>
+  folly::coro::movable_task<void> processEgressBgpMessageLoop() noexcept;
+  folly::coro::movable_task<void>
   processEgressBgpMessageLoopWithBackpressure() noexcept;
 
   /*
@@ -437,11 +437,12 @@ class FiberBgpPeer : public std::enable_shared_from_this<FiberBgpPeer>,
    */
   void processOpenMsg(const BgpOpenMsg& msg);
   void processKeepAliveMsg();
-  folly::coro::Task<void> processBgpUpdateMsg(
+  folly::coro::movable_task<void> processBgpUpdateMsg(
       std::shared_ptr<const BgpUpdate2> const& msg);
-  folly::coro::Task<void> processBgpEndOfRibMsg(const BgpEndOfRib& msg);
+  folly::coro::movable_task<void> processBgpEndOfRibMsg(const BgpEndOfRib& msg);
   void processBgpNotificationMsg(const BgpNotification& msg);
-  folly::coro::Task<void> processBgpRouteRefreshMsg(const BgpRouteRefresh& msg);
+  folly::coro::movable_task<void> processBgpRouteRefreshMsg(
+      const BgpRouteRefresh& msg);
   void processBgpSocketErrorMsg(const FiberSocketError& msg);
   /*
    * @brief: Queues a notification message for socket.

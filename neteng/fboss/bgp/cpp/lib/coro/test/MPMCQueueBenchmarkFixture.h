@@ -90,13 +90,13 @@ class MPMCQueueBenchmarkFixture {
   void teardownThreads();
 
   template <typename ProducerFunc, typename ConsumerFunc>
-  folly::coro::Task<void> runBenchmarkWithProducerConsumer(
+  folly::coro::movable_task<void> runBenchmarkWithProducerConsumer(
       QueueType& queue,
       ProducerFunc producerFunc,
       ConsumerFunc consumerFunc);
 
   template <typename EnqueueFunc, typename DequeueFunc>
-  folly::coro::Task<void>
+  folly::coro::movable_task<void>
   runBenchmark(QueueType& queue, EnqueueFunc enqueueOp, DequeueFunc dequeueOp);
 
  protected:
@@ -202,7 +202,7 @@ void MPMCQueueBenchmarkFixture<QueueType, ItemType>::teardownThreads() {
 
 template <typename QueueType, typename ItemType>
 template <typename ProducerFunc, typename ConsumerFunc>
-folly::coro::Task<void> MPMCQueueBenchmarkFixture<QueueType, ItemType>::
+folly::coro::movable_task<void> MPMCQueueBenchmarkFixture<QueueType, ItemType>::
     runBenchmarkWithProducerConsumer(
         QueueType& queue,
         ProducerFunc producer,
@@ -249,7 +249,7 @@ folly::coro::Task<void> MPMCQueueBenchmarkFixture<QueueType, ItemType>::
 
 template <typename QueueType, typename ItemType>
 template <typename EnqueueFunc, typename DequeueFunc>
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 MPMCQueueBenchmarkFixture<QueueType, ItemType>::runBenchmark(
     QueueType& queue,
     EnqueueFunc enqueueOp,
@@ -257,8 +257,8 @@ MPMCQueueBenchmarkFixture<QueueType, ItemType>::runBenchmark(
   folly::BenchmarkSuspender suspender;
 
   // setup producer and consumer coroutines
-  auto producer = [this,
-                   enqueueOp](QueueType& queue) -> folly::coro::Task<void> {
+  auto producer =
+      [this, enqueueOp](QueueType& queue) -> folly::coro::movable_task<void> {
     for (auto i = 0; i < itemsPerProducer_; i++) {
       co_await enqueueOp(queue, ItemType(i));
     }
@@ -268,7 +268,7 @@ MPMCQueueBenchmarkFixture<QueueType, ItemType>::runBenchmark(
   std::atomic<int> itemsPopped{0};
   int totalItems = nProducers_ * itemsPerProducer_;
   auto consumer = [&itemsPopped, totalItems, dequeueOp](
-                      QueueType& queue) -> folly::coro::Task<void> {
+                      QueueType& queue) -> folly::coro::movable_task<void> {
     while (++itemsPopped <= totalItems) {
       co_await dequeueOp(queue);
     }

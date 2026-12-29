@@ -95,7 +95,7 @@ class MPMCWatermarkQueue {
    * Cancellable async coro pop. Waits for elements to be available
    * in the queue.
    */
-  folly::coro::Task<T> pop() {
+  folly::coro::movable_task<T> pop() {
     folly::Try<void> result =
         co_await folly::coro::co_awaitTry(readSem_.co_wait());
     if (result.hasException()) {
@@ -203,7 +203,7 @@ class MPMCWatermarkQueue {
    * - If close() happens before we enter co_wait(), the token is waiting
    * - If close() happens during co_wait(), we wake up and see closed_=true
    */
-  folly::coro::Task<bool> waitToPush() {
+  folly::coro::movable_task<bool> waitToPush() {
     while (true) {
       // Early exit if already closed (optimization)
       if (closed_.load(std::memory_order_acquire)) {

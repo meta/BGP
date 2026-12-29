@@ -413,7 +413,7 @@ void FsdbNeighborWatcher::getNbrEntryChanges(
  * a list of ip-addresses of interest to us and notify PeerManagerBase if any of
  * them went down.  This is more resilient to FSDB going down/up
  */
-folly::coro::Task<void> FsdbNeighborWatcher::processInterfaceMapChanges(
+folly::coro::movable_task<void> FsdbNeighborWatcher::processInterfaceMapChanges(
     std::map<int32_t, fboss::state::InterfaceFields> newInterfaceMap) {
   std::vector<folly::IPAddress> deletedAddrs;
   std::vector<folly::IPAddress> addedAddrs;
@@ -961,7 +961,8 @@ NeighborWatcher::getFsdbPeerSubnetLbwMap() noexcept {
   return peerSubnetLbwMap;
 }
 
-folly::coro::Task<std::optional<folly::F14NodeMap<folly::CIDRNetwork, int64_t>>>
+folly::coro::movable_task<
+    std::optional<folly::F14NodeMap<folly::CIDRNetwork, int64_t>>>
 NeighborWatcher::co_getPeerSubnetLbwMap() noexcept {
   if (!isRunning_) {
     XLOG(INFO, "nbrWatcher is not running");

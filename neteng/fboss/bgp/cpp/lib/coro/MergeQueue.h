@@ -158,7 +158,7 @@ class MergeQueue {
   }
 
   // Cancellable async pop; returns items in FIFO order.
-  folly::coro::Task<T> pop() {
+  folly::coro::movable_task<T> pop() {
     while (true) {
       folly::Try<void> result =
           co_await folly::coro::co_awaitTry(sem_.co_wait());

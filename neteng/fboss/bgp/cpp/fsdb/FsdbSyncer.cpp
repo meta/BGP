@@ -433,7 +433,8 @@ void FsdbSyncer::setPartialDrainState(
   });
 }
 
-folly::coro::Task<void> FsdbSyncer::processCanonicalRibUpdates() noexcept {
+folly::coro::movable_task<void>
+FsdbSyncer::processCanonicalRibUpdates() noexcept {
   while (true) {
     co_await folly::coro::co_safe_point;
     auto result =

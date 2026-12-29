@@ -93,7 +93,7 @@ class Consumer : public std::enable_shared_from_this<Consumer<T>> {
   void deregisterFromTracker();
 
   // Start consuming changes
-  folly::coro::Task<void> consumeChanges();
+  folly::coro::movable_task<void> consumeChanges();
 
   // Resume consuming changes from the current marker
   virtual void resume();
@@ -349,7 +349,7 @@ class Consumer : public std::enable_shared_from_this<Consumer<T>> {
       ConsumerDisplayCallback consumerDisplayCallback_;
 
   // Helper method to wait for new items
-  folly::coro::Task<void> waitForNewItems();
+  folly::coro::movable_task<void> waitForNewItems();
 
   // Custom awaitable for suspending the coroutine
   struct SuspendAwaitable {
@@ -408,7 +408,7 @@ void Consumer<T>::deregisterFromTracker() {
 }
 
 template <typename T>
-folly::coro::Task<void> Consumer<T>::consumeChanges() {
+folly::coro::movable_task<void> Consumer<T>::consumeChanges() {
   CT_DEBUG_LOG(
       DBG3, "Starting consumeChanges() for consumer: {}", getDisplayString());
 
@@ -580,7 +580,7 @@ void Consumer<T>::resume() {
 }
 
 template <typename T>
-folly::coro::Task<void> Consumer<T>::waitForNewItems() {
+folly::coro::movable_task<void> Consumer<T>::waitForNewItems() {
   CT_DEBUG_LOG(
       DBG3,
       "Consumer {}: waitForNewItems() called, shouldTerminate: {}",

@@ -38,7 +38,7 @@ class FibDev : public Fib {
       const BgpRouteType routeType = BgpRouteType::UNKNOWN,
       bool enableFibOutTracking = false) override;
 
-  folly::coro::Task<void> program(
+  folly::coro::movable_task<void> program(
       bool isSync = false,
       VrfId vrfId = fboss::kDefaultVrf) override;
 

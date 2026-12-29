@@ -35,7 +35,7 @@ using namespace std::chrono_literals;
 
 class MPMCWatermarkQueueTest : public ::testing::Test {
  public:
-  virtual folly::coro::Task<void> runCoroProducer(
+  virtual folly::coro::movable_task<void> runCoroProducer(
       int numObjects,
       MPMCWatermarkQueue<std::optional<int>>& queue) {
     for (int i = 1; i <= numObjects; ++i) {
@@ -51,7 +51,7 @@ class MPMCWatermarkQueueTest : public ::testing::Test {
     co_return;
   }
 
-  folly::coro::Task<void> runCoroConsumer(
+  folly::coro::movable_task<void> runCoroConsumer(
       int taskSleepMs,
       MPMCWatermarkQueue<std::optional<int>>& queue) {
     while (true) {
@@ -281,7 +281,7 @@ TEST_F(MPMCWatermarkQueueTest, ZeroConsumerSleep) {
 
 class MPMCWatermarkQueueSuspendProducerTest : public MPMCWatermarkQueueTest {
  public:
-  folly::coro::Task<void> runCoroProducer(
+  folly::coro::movable_task<void> runCoroProducer(
       int numObjects,
       MPMCWatermarkQueue<std::optional<int>>& queue) override {
     for (int i = 1; i <= numObjects; ++i) {
@@ -869,7 +869,7 @@ CO_TEST_F(MPMCWatermarkQueueTest, CloseWakesUpWaitingProducer) {
   std::atomic<bool> waitReturnedFalse{false};
 
   // Create a producer that will wait
-  auto producerTask = [&]() -> folly::coro::Task<void> {
+  auto producerTask = [&]() -> folly::coro::movable_task<void> {
     bool result = co_await queue.waitToPush();
     if (!result) {
       waitReturnedFalse = true;
@@ -911,7 +911,7 @@ CO_TEST_F(MPMCWatermarkQueueTest, CloseWakesUpMultipleWaitingProducers) {
   EXPECT_TRUE(queue.isBlocked());
 
   // Create multiple producers that will wait
-  auto producerTask = [&]() -> folly::coro::Task<bool> {
+  auto producerTask = [&]() -> folly::coro::movable_task<bool> {
     bool result = co_await queue.waitToPush();
     co_return result;
   };
@@ -956,7 +956,7 @@ CO_TEST_F(MPMCWatermarkQueueTest, WaitToPushReturnsImmediatelyWhenClosed) {
   EXPECT_TRUE(queue.isClosed());
 
   // waitToPush() should return immediately with false
-  auto producerTask = [&]() -> folly::coro::Task<bool> {
+  auto producerTask = [&]() -> folly::coro::movable_task<bool> {
     bool result = co_await queue.waitToPush();
     co_return result;
   };

@@ -80,7 +80,7 @@ class UpdateGroupManager {
    *   groups whose members have all left.
    * @return: Task<void> to be co_awaited by the caller.
    */
-  folly::coro::Task<void> maybeDestroyUpdateGroups(
+  folly::coro::movable_task<void> maybeDestroyUpdateGroups(
       const folly::F14FastSet<std::shared_ptr<AdjRibOutGroup>>& groups);
 
   /*

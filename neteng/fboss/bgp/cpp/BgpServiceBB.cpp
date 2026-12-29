@@ -151,7 +151,7 @@ void BgpServiceBB::getNetlinkLinkUpHold(TNetlinkLinkUpHold& result) {
   result.max_ms() = static_cast<int32_t>(times.max.count());
 }
 
-folly::coro::Task<BgpConfigChangeResult> BgpServiceBB::co_addPeers(
+folly::coro::movable_task<BgpConfigChangeResult> BgpServiceBB::co_addPeers(
     std::unique_ptr<std::vector<facebook::bgp::thrift::BgpPeer>> peers) {
   auto log = LOG_THRIFT_CALL(INFO);
 
@@ -401,7 +401,7 @@ bool BgpServiceBB::validateDeletedPeer(
   return true;
 }
 
-folly::coro::Task<BgpConfigChangeResult> BgpServiceBB::co_delPeers(
+folly::coro::movable_task<BgpConfigChangeResult> BgpServiceBB::co_delPeers(
     std::unique_ptr<std::vector<std::string>> peerAddrs) {
   auto log = LOG_THRIFT_CALL(INFO);
 

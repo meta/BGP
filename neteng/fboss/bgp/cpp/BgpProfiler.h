@@ -213,9 +213,9 @@ class ScopedProfile {
  * processPeerUpdate(update));
  */
 template <typename T>
-folly::coro::Task<T> profiledTask(
+folly::coro::movable_task<T> profiledTask(
     const std::string& name,
-    folly::coro::Task<T> innerTask) {
+    folly::coro::movable_task<T> innerTask) {
   bool shouldProfile = false;
   try {
     auto* profiler = BgpProfiler::getInstance();
@@ -243,9 +243,9 @@ folly::coro::Task<T> profiledTask(
 /*
  * Specialization for void tasks
  */
-inline folly::coro::Task<void> profiledTask(
+inline folly::coro::movable_task<void> profiledTask(
     const std::string& name,
-    folly::coro::Task<void> innerTask) {
+    folly::coro::movable_task<void> innerTask) {
   bool shouldProfile = false;
   try {
     auto* profiler = BgpProfiler::getInstance();

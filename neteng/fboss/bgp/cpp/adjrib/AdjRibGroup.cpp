@@ -66,7 +66,7 @@ AdjRibOutGroup::~AdjRibOutGroup() {
  * Must be co_awaited before the group is destroyed. Called by
  * UpdateGroupManager::maybeDestroyUpdateGroups().
  */
-folly::coro::Task<void> AdjRibOutGroup::drainAsyncScope() {
+folly::coro::movable_task<void> AdjRibOutGroup::drainAsyncScope() {
   XLOGF(
       DBG1,
       "Group {} drainAsyncScope: canceling pending async operations",
@@ -887,7 +887,7 @@ void AdjRibOutGroup::transitionInitPeersToJoinedRunning() noexcept {
  * Cancellation handles a queued task whose group is emptied, erased, or
  * superseded before it runs.
  */
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 AdjRibOutGroup::buildAndScheduleSendInitialDumpFromShadowRib() {
   auto cancelToken = co_await folly::coro::co_current_cancellation_token;
 
@@ -2122,7 +2122,7 @@ std::shared_ptr<nettools::bgplib::BgpUpdate2> AdjRibOutGroup::buildGroupUpdate(
  *
  * @return void
  */
-folly::coro::Task<void>
+folly::coro::movable_task<void>
 AdjRibOutGroup::buildAndSendGroupBgpMessages() noexcept {
   ScopedProfile profile("AdjRibOutGroup::buildAndSendGroupBgpMessages");
   /*
@@ -2347,7 +2347,8 @@ AdjRibOutGroup::buildAndSendGroupBgpMessages() noexcept {
  * Returns the number of EoR PDUs accepted for delivery (one per AFI
  * distributed).
  */
-folly::coro::Task<uint32_t> AdjRibOutGroup::distributePendingEoRs() noexcept {
+folly::coro::movable_task<uint32_t>
+AdjRibOutGroup::distributePendingEoRs() noexcept {
   uint32_t eorMsgCount = 0;
   /*
    * In-sync peers were already marked as owing EoR when the EoR became owed
@@ -2437,7 +2438,7 @@ void AdjRibOutGroup::clearSyncBit(
  * @param  afi - Address Family Identifier (IPv4 or IPv6)
  * @return void
  */
-folly::coro::Task<void> AdjRibOutGroup::distributeMessageToInSyncPeers(
+folly::coro::movable_task<void> AdjRibOutGroup::distributeMessageToInSyncPeers(
     const std::shared_ptr<nettools::bgplib::BgpUpdate2>& message,
     const std::shared_ptr<const BgpPath>& postOutAttrs,
     nettools::bgplib::BgpUpdateAfi afi,
@@ -2711,7 +2712,8 @@ AdjRibOutGroup::PushResult AdjRibOutGroup::tryPushToPeer(
  *
  * @return void
  */
-folly::coro::Task<void> AdjRibOutGroup::waitForAllPendingPushes() noexcept {
+folly::coro::movable_task<void>
+AdjRibOutGroup::waitForAllPendingPushes() noexcept {
   /* Check for asyncScope cancellation at start */
   co_await folly::coro::co_safe_point;
 

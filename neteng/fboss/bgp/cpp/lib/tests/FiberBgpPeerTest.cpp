@@ -3954,7 +3954,7 @@ TEST_F(FiberBgpPeerFixture, ProcessEgressLoopWithBackpressureTerminationTest) {
 
 TEST_F(FiberBgpPeerFixture, ProcessIngressLoopTerminationTest) {
   std::vector<folly::Future<folly::Unit>> workers;
-  std::vector<folly::Future<folly::coro::Task<void>>> results;
+  std::vector<folly::Future<folly::coro::movable_task<void>>> results;
 
   auto& fm = fmWrapper_.get();
   auto peer = std::make_shared<MockFiberBgpPeer>(

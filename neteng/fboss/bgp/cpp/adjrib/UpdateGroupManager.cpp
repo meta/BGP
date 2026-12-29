@@ -79,7 +79,7 @@ const UpdateGroupManager::UpdateGroupMap& UpdateGroupManager::getAllGroups(
   return it != updateGroups_.end() ? it->second : kNoGroups;
 }
 
-folly::coro::Task<void> UpdateGroupManager::maybeDestroyUpdateGroups(
+folly::coro::movable_task<void> UpdateGroupManager::maybeDestroyUpdateGroups(
     const folly::F14FastSet<std::shared_ptr<AdjRibOutGroup>>& groups) {
   /*
    * Erase every empty group from the map; the collected shared_ptrs keep them

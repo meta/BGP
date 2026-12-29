@@ -74,7 +74,7 @@ class CanonicalRibUpdateQueue {
     queue_.pushPurgeAll(std::move(snapshot));
   }
 
-  folly::coro::Task<CanonicalRibUpdate> pop() {
+  folly::coro::movable_task<CanonicalRibUpdate> pop() {
     return queue_.pop();
   }
 

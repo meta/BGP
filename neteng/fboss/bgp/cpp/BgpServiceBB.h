@@ -50,12 +50,14 @@ class BgpServiceBB : public BgpServiceBase {
   /**
    * [Peer management] BB-only RPCs
    */
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
   co_addPeers(
       std::unique_ptr<std::vector<facebook::bgp::thrift::BgpPeer>> peers)
       override;
 
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
   co_delPeers(std::unique_ptr<std::vector<std::string>> peerAddrs) override;
 
  protected:

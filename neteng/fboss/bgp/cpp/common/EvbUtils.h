@@ -43,7 +43,8 @@ inline constexpr std::chrono::seconds kSessionMgrThriftHandlerTimeout{30};
  * success from timeout without catching exceptions.
  */
 template <typename F, typename Rep, typename Period>
-folly::coro::Task<folly::Try<std::invoke_result_t<F>>> co_runOnEvbWithTimeout(
+folly::coro::movable_task<folly::Try<std::invoke_result_t<F>>>
+co_runOnEvbWithTimeout(
     folly::EventBase& evb,
     F&& fn,
     std::chrono::duration<Rep, Period> timeout) {

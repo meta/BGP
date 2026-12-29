@@ -186,7 +186,8 @@ void triggerPolledConsumption(
     std::shared_ptr<TestConsumer> consumer) {
   auto timerCallback = [&consumer, &evb]() noexcept {
     co_withExecutor(
-        &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
+        &evb,
+        folly::coro::co_invoke([consumer]() -> folly::coro::movable_task<void> {
           co_await consumer->consumeChanges();
         }))
         .start();
@@ -220,12 +221,13 @@ void testBasicConsumerProcessing(ConsumerMode mode) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -313,12 +315,13 @@ void testChangeProcessedCallbacks(ConsumerMode mode) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish a change
   producer.publishChange(object);
@@ -401,12 +404,13 @@ void testGlobalCallbacksMultiObjects(ConsumerMode mode) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -510,12 +514,13 @@ TEST(ChangeTrackerTest, PendAndResumeConsumer) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -596,12 +601,13 @@ TEST(ChangeTrackerTest, UpdatedObjectAfterPend) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -690,21 +696,21 @@ TEST(ChangeTrackerTest, ConsumersWithDifferentSpeeds) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -835,37 +841,37 @@ TEST(ChangeTrackerTest, UpdateObjectsWhilePended) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
-  auto future4 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer4]() -> folly::coro::Task<void> {
-            co_await consumer4->consumeChanges();
-          }))
-          .start();
+  auto future4 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer4]() -> folly::coro::movable_task<void> {
+                           co_await consumer4->consumeChanges();
+                         }))
+                     .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -1044,37 +1050,37 @@ TEST(ChangeTrackerTest, MultipleUpdatesWhilePended) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
-  auto future4 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer4]() -> folly::coro::Task<void> {
-            co_await consumer4->consumeChanges();
-          }))
-          .start();
+  auto future4 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer4]() -> folly::coro::movable_task<void> {
+                           co_await consumer4->consumeChanges();
+                         }))
+                     .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -1272,29 +1278,29 @@ TEST(ChangeTrackerTest, NewConsumerWithPendedOthers) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -1348,13 +1354,13 @@ TEST(ChangeTrackerTest, NewConsumerWithPendedOthers) {
   newConsumer->registerWithTracker();
 
   // Start the new consumer coroutine
-  auto newFuture =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([newConsumer]() -> folly::coro::Task<void> {
-            co_await newConsumer->consumeChanges();
-          }))
-          .start();
+  auto newFuture = co_withExecutor(
+                       &evb,
+                       folly::coro::co_invoke(
+                           [newConsumer]() -> folly::coro::movable_task<void> {
+                             co_await newConsumer->consumeChanges();
+                           }))
+                       .start();
 
   /*
    * The new consumer should not have processed any items yet
@@ -1478,21 +1484,21 @@ TEST(ChangeTrackerTest, DeregisteredConsumerNoNewObjects) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Publish initial objects
   producer.publishChange(object1);
@@ -1630,13 +1636,13 @@ TEST(ChangeTrackerTest, MultipleConsumersPendOnSameObjects) {
   futures.reserve(numConsumers);
 
   for (auto& consumer : consumers) {
-    futures.push_back(
-        co_withExecutor(
-            &evb,
-            folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-              co_await consumer->consumeChanges();
-            }))
-            .start());
+    futures.push_back(co_withExecutor(
+                          &evb,
+                          folly::coro::co_invoke(
+                              [consumer]() -> folly::coro::movable_task<void> {
+                                co_await consumer->consumeChanges();
+                              }))
+                          .start());
   }
 
   // Publish all objects
@@ -1789,13 +1795,13 @@ TEST(ChangeTrackerTest, DISABLED_MaxConsumersAndObjects) {
 
   // Start all consumer coroutines first
   for (auto& consumer : *consumers) {
-    futures->push_back(
-        co_withExecutor(
-            &evb,
-            folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-              co_await consumer->consumeChanges();
-            }))
-            .start());
+    futures->push_back(co_withExecutor(
+                           &evb,
+                           folly::coro::co_invoke(
+                               [consumer]() -> folly::coro::movable_task<void> {
+                                 co_await consumer->consumeChanges();
+                               }))
+                           .start());
   }
 
   // Then publish all objects
@@ -1951,7 +1957,8 @@ TEST(ChangeTrackerTest, TimerDrivenPolledMode) {
   auto timerCallback = [&consumer, &evb]() noexcept {
     // Start a polled cycle to consume available changes
     co_withExecutor(
-        &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
+        &evb,
+        folly::coro::co_invoke([consumer]() -> folly::coro::movable_task<void> {
           co_await consumer->consumeChanges();
         }))
         .start();
@@ -2054,12 +2061,13 @@ TEST(ChangeTrackerTest, ReregisterConsumer) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes
   producer.publishChange(object1);
@@ -2092,12 +2100,13 @@ TEST(ChangeTrackerTest, ReregisterConsumer) {
   consumer->registerWithTracker();
 
   // Start the consumer coroutine again
-  auto future2 =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer]() -> folly::coro::movable_task<void> {
+                           co_await consumer->consumeChanges();
+                         }))
+                     .start();
 
   // Publish another change
   producer.publishChange(object2);
@@ -2182,7 +2191,8 @@ TEST(ChangeTrackerTest, StressRegistrationWithContinuousPublishing) {
           co_withExecutor(
               &evb,
               folly::coro::co_invoke(
-                  [consumer = consumers[i]]() -> folly::coro::Task<void> {
+                  [consumer =
+                       consumers[i]]() -> folly::coro::movable_task<void> {
                     co_await consumer->consumeChanges();
                   }))
               .start());
@@ -2297,12 +2307,13 @@ TEST(ChangeTrackerTest, CallbackReceivesTrackableObject) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Publish changes in a specific order
   producer.publishChange(object1);
@@ -2427,7 +2438,8 @@ TEST(ChangeTrackerTest, PolledModeSameObjectMultiplePublishes) {
   auto timerCallback = [&consumer, &evb]() noexcept {
     // Start a polled cycle to consume available changes
     co_withExecutor(
-        &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
+        &evb,
+        folly::coro::co_invoke([consumer]() -> folly::coro::movable_task<void> {
           co_await consumer->consumeChanges();
         }))
         .start();
@@ -2564,9 +2576,10 @@ TEST(ChangeTrackerTest, PolledModeConsumerRegistersAfterPublish) {
   auto secondConsumerEmptyRunCallback = [&secondConsumer, &evb]() noexcept {
     co_withExecutor(
         &evb,
-        folly::coro::co_invoke([secondConsumer]() -> folly::coro::Task<void> {
-          co_await secondConsumer->consumeChanges();
-        }))
+        folly::coro::co_invoke(
+            [secondConsumer]() -> folly::coro::movable_task<void> {
+              co_await secondConsumer->consumeChanges();
+            }))
         .start();
   };
 
@@ -2610,9 +2623,10 @@ TEST(ChangeTrackerTest, PolledModeConsumerRegistersAfterPublish) {
   auto timerCallback = [&secondConsumer, &evb]() noexcept {
     co_withExecutor(
         &evb,
-        folly::coro::co_invoke([secondConsumer]() -> folly::coro::Task<void> {
-          co_await secondConsumer->consumeChanges();
-        }))
+        folly::coro::co_invoke(
+            [secondConsumer]() -> folly::coro::movable_task<void> {
+              co_await secondConsumer->consumeChanges();
+            }))
         .start();
   };
 
@@ -2684,7 +2698,8 @@ TEST(ChangeTrackerTest, SimplePolledConsumerReadyList) {
   // Timer callback that drives polled consumption
   auto timerCallback = [&consumer, &evb]() noexcept {
     co_withExecutor(
-        &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
+        &evb,
+        folly::coro::co_invoke([consumer]() -> folly::coro::movable_task<void> {
           co_await consumer->consumeChanges();
         }))
         .start();
@@ -2809,21 +2824,21 @@ TEST(ChangeTrackerTest, JoinReadyConsumer) {
   folly::EventBase evb;
 
   // Start both consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Publish some objects
   auto* object1 = producer.createObject(1);
@@ -2885,13 +2900,13 @@ TEST(ChangeTrackerTest, JoinReadyConsumerWithNullptrMarker) {
   folly::EventBase evb;
 
   // Start consumer1 coroutine
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
   /*
    * Publish and consume an item so consumer1 reaches ready state with
@@ -2922,13 +2937,13 @@ TEST(ChangeTrackerTest, JoinReadyConsumerWithNullptrMarker) {
   auto* object2 = producer.createObject(2);
   producer.publishChange(object2);
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   success = runUntil(
       evb,
@@ -2975,13 +2990,13 @@ TEST(ChangeTrackerTest, JoinPendedConsumer) {
   folly::EventBase evb;
 
   // Start consumer1 coroutine
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
   // Publish objects 1, 2, 3, 4, 5
   producer.publishChange(object1);
@@ -3020,13 +3035,13 @@ TEST(ChangeTrackerTest, JoinPendedConsumer) {
   EXPECT_EQ(consumer2->getMarker()->getTypedObject().getValue(), 3);
 
   // Start consumer2 coroutine
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Clear pend values for both consumers so they can continue
   consumer1->setPendOnValues({});
@@ -3098,13 +3113,13 @@ TEST(ChangeTrackerTest, JoinConsumerPendedWithNewItems) {
   folly::EventBase evb;
 
   // Start consumer1 coroutine
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
   // Publish objects 1, 2, 3
   producer.publishChange(object1);
@@ -3144,13 +3159,13 @@ TEST(ChangeTrackerTest, JoinConsumerPendedWithNewItems) {
   producer.publishChange(object6);
 
   // Start consumer2 coroutine
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Clear pend values for both consumers so they can continue
   consumer1->setPendOnValues({});
@@ -3227,13 +3242,13 @@ TEST(ChangeTrackerTest, MultipleConsumersJoinSamePendedPosition) {
   folly::EventBase evb;
 
   // Start consumer1 coroutine
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
   // Publish objects
   producer.publishChange(object1);
@@ -3265,21 +3280,21 @@ TEST(ChangeTrackerTest, MultipleConsumersJoinSamePendedPosition) {
   EXPECT_EQ(consumer3->getMarker()->getTypedObject().getValue(), 2);
 
   // Start consumer2 and consumer3 coroutines
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
   // Clear pend values and resume all consumers
   consumer1->setPendOnValues({});
@@ -3367,12 +3382,13 @@ TEST(ChangeTrackerTest, DebugFacilityCallbacks) {
   folly::EventBase evb;
 
   // Start the consumer coroutine
-  auto future =
-      co_withExecutor(
-          &evb, folly::coro::co_invoke([consumer]() -> folly::coro::Task<void> {
-            co_await consumer->consumeChanges();
-          }))
-          .start();
+  auto future = co_withExecutor(
+                    &evb,
+                    folly::coro::co_invoke(
+                        [consumer]() -> folly::coro::movable_task<void> {
+                          co_await consumer->consumeChanges();
+                        }))
+                    .start();
 
   // Test object display string
   std::string objDisplayStr = tracker.getObjectDisplayString(object1->get());
@@ -3466,21 +3482,21 @@ TEST(ChangeTrackerTest, IsConsumerSetOnTrackableObject) {
   folly::EventBase evb;
 
   // Start consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // FIRST: Publish a dummy object (99) that consumers will pend on
   auto* dummyObject = producer.createObject(99);
@@ -3579,27 +3595,27 @@ TEST(ChangeTrackerTest, SelectiveConsumerNotificationTest) {
   folly::EventBase evb;
 
   // Start consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
   // Test 1: Publish without bitmap - all consumers should receive
   auto* object1 = producer.createObject(100);
@@ -3693,20 +3709,20 @@ TEST(ChangeTrackerTest, SelectiveConsumerNotificationUpdateTest) {
   folly::EventBase evb;
 
   // Start consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // First publish to all consumers
   auto* object1 = producer.createObject(100);
@@ -3769,20 +3785,20 @@ TEST(ChangeTrackerTest, EmptyBitmapTest) {
   folly::EventBase evb;
 
   // Start consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // Publish with empty bitmap - no consumers should be notified
   ConsumerBitmap emptyBitmap;
@@ -4041,29 +4057,29 @@ TEST(ChangeTrackerTest, ItemsWithEmptyBitmapAreCleanedUp) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
-  auto future3 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer3]() -> folly::coro::Task<void> {
-            co_await consumer3->consumeChanges();
-          }))
-          .start();
+  auto future3 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer3]() -> folly::coro::movable_task<void> {
+                           co_await consumer3->consumeChanges();
+                         }))
+                     .start();
 
   // Create multiple trackable objects
   auto* object1 = producer.createObject(100);
@@ -4174,21 +4190,21 @@ TEST(ChangeTrackerTest, EmptyBitmapItemsCleanedUpDuringActiveProcessing) {
   folly::EventBase evb;
 
   // Start the consumer coroutines
-  auto future1 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer1]() -> folly::coro::Task<void> {
-            co_await consumer1->consumeChanges();
-          }))
-          .start();
+  auto future1 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer1]() -> folly::coro::movable_task<void> {
+                           co_await consumer1->consumeChanges();
+                         }))
+                     .start();
 
-  auto future2 =
-      co_withExecutor(
-          &evb,
-          folly::coro::co_invoke([consumer2]() -> folly::coro::Task<void> {
-            co_await consumer2->consumeChanges();
-          }))
-          .start();
+  auto future2 = co_withExecutor(
+                     &evb,
+                     folly::coro::co_invoke(
+                         [consumer2]() -> folly::coro::movable_task<void> {
+                           co_await consumer2->consumeChanges();
+                         }))
+                     .start();
 
   // First, publish an item that consumer1 will pend on
   auto* pendObject = producer.createObject(50);
@@ -4317,13 +4333,13 @@ TEST(ChangeTrackerTest, PendingConsumerRemovalIsO1) {
   std::vector<folly::SemiFuture<folly::Unit>> futures;
   futures.reserve(consumers.size());
   for (auto& consumer : consumers) {
-    futures.push_back(
-        co_withExecutor(
-            &evb,
-            folly::coro::co_invoke([&consumer]() -> folly::coro::Task<void> {
-              co_await consumer->consumeChanges();
-            }))
-            .start());
+    futures.push_back(co_withExecutor(
+                          &evb,
+                          folly::coro::co_invoke(
+                              [&consumer]() -> folly::coro::movable_task<void> {
+                                co_await consumer->consumeChanges();
+                              }))
+                          .start());
   }
 
   // Publish the change

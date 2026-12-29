@@ -62,21 +62,24 @@ class BgpServiceBase
   ~BgpServiceBase() override = default;
 
   /* [Peer and peer-group routing policies] */
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
   co_setPeersPolicy(
       std::unique_ptr<std::map<
           std::string,
           std::map<facebook::bgp::bgp_policy::DIRECTION, std::string>>>
           peersPolicy) override;
 
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
   co_setPeerGroupsPolicy(
       std::unique_ptr<std::map<
           std::string,
           std::map<facebook::bgp::bgp_policy::DIRECTION, std::string>>>
           peerGroupsPolicy) override;
 
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpPolicyChangeResult>
   co_unsetPeersPolicy(
       std::unique_ptr<
           std::map<std::string, std::set<facebook::bgp::bgp_policy::DIRECTION>>>
@@ -86,13 +89,13 @@ class BgpServiceBase
    * Create an empty RIB context for the VRF, reusing one that already exists.
    * Return only after it exists.
    */
-  folly::coro::Task<void> co_createVrf(int32_t vrfId) override;
+  folly::coro::movable_task<void> co_createVrf(int32_t vrfId) override;
 
   /**
    * Remove the empty RIB context for the VRF; a context that is already absent
    * is success. Return only after it is absent.
    */
-  folly::coro::Task<void> co_deleteVrf(int32_t vrfId) override;
+  folly::coro::movable_task<void> co_deleteVrf(int32_t vrfId) override;
 
   /**
    * [Logging]
@@ -135,7 +138,8 @@ class BgpServiceBase
    * Publish drain metadata after the caller has verified policy application.
    * Omitted fields retain their current values; this does not apply policies.
    */
-  folly::coro::Task<facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
+  folly::coro::movable_task<
+      facebook::neteng::fboss::bgp::thrift::BgpConfigChangeResult>
   co_setDrainState(
       std::unique_ptr<neteng::fboss::bgp::thrift::TBgpDrainState> drainState)
       override;
@@ -176,7 +180,7 @@ class BgpServiceBase
    * exiting, or the evb hop timed out / failed); real versions are
    * non-negative.
    */
-  folly::coro::Task<int64_t> co_getRibVersion() override;
+  folly::coro::movable_task<int64_t> co_getRibVersion() override;
 
   /*
    * Get the total number of prefixes currently installed in the loc-RIB
@@ -187,7 +191,7 @@ class BgpServiceBase
    * For the per-family (IPv4 / IPv6) split, use getRibSummary (surfaced via
    * "show bgp table summary").
    */
-  folly::coro::Task<int64_t> co_getNumPrefixes() override;
+  folly::coro::movable_task<int64_t> co_getNumPrefixes() override;
 
   /*
    * Get the BGP++ process uptime in seconds, sourced from the Watchdog
@@ -196,43 +200,43 @@ class BgpServiceBase
   int64_t getProcessUptimeSeconds() override;
 
   // bgp originated-routes
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<neteng::fboss::bgp::thrift::TOriginatedRoute>>>
   co_getOriginatedRoutes() override;
 
   // changeList
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getChangeListEntries(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getChangeListEntriesCanonical(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
   // shadow RiB
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getShadowRibEntries(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TCanonicalRibState>>
   co_getShadowRibEntriesCanonical(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
   /* egress stats */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TPeerEgressStats>>>
   co_getPeerEgressStats() override;
 
   /* update group info */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupSummariesResponse>>
   co_getUpdateGroupSummaries() override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupInfoResponse>>
   co_getUpdateGroupInfo(
       std::unique_ptr<
@@ -240,7 +244,7 @@ class BgpServiceBase
           request) override;
 
   // bgp table
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getRibEntries(facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
@@ -250,14 +254,14 @@ class BgpServiceBase
    * The coroutine propagates exit, admission, timeout, and RIB failures to the
    * client. Only a successful response can report tracking as disabled.
    */
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TFibOutTable>>
   co_getFibOutPrefix(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TFibOutPrefixRequest> request)
       override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TRibSummary>>
   co_getRibSummary(facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
 
@@ -267,11 +271,11 @@ class BgpServiceBase
    * The RIB traverses its event-base-owned canonical-set registry. Work grows
    * with unique complete sets and does not scan RIB entries.
    */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TFibNexthopDatabase>>
   co_getFibNexthopDatabase() override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getRibEntriesForCommunity(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi,
@@ -283,69 +287,69 @@ class BgpServiceBase
    * VRF-qualified reads. Each handler reads the RibVrf selected by
    * request->vrf_id() and raises TVrfError when that VRF does not exist.
    */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibEntriesResponse>>
   co_getRibEntriesInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetRibEntriesRequest> request)
       override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibPrefixResponse>>
   co_getRibPrefixInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetRibPrefixRequest> request)
       override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibSubprefixesResponse>>
   co_getRibSubprefixesInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetRibSubprefixesRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibEntriesForCommunityResponse>>
   co_getRibEntriesForCommunityInVrf(
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::
                           TGetRibEntriesForCommunityRequest> request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibSummaryResponse>>
   co_getRibSummaryInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetRibSummaryRequest> request)
       override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetFibOutPrefixResponse>>
   co_getFibOutPrefixInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetFibOutPrefixRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetFibNexthopDatabaseResponse>>
   co_getFibNexthopDatabaseInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetFibNexthopDatabaseRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetNexthopInfosResponse>>
   co_getNexthopInfosInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetNexthopInfosRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetOriginatedRoutesResponse>>
   co_getOriginatedRoutesInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetOriginatedRoutesRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetNumPrefixesResponse>>
   co_getNumPrefixesInVrf(
       std::unique_ptr<
@@ -357,35 +361,35 @@ class BgpServiceBase
    * selected by request->vrf_id() and raises TVrfError when that VRF does not
    * exist.
    */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetShadowRibEntriesResponse>>
   co_getShadowRibEntriesInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetShadowRibEntriesRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetChangeListEntriesResponse>>
   co_getChangeListEntriesInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetChangeListEntriesRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetRibVersionResponse>>
   co_getRibVersionInVrf(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetRibVersionRequest> request)
       override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupSummariesResponse>>
   co_getUpdateGroupSummariesInVrf(
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::
                           TGetUpdateGroupSummariesInVrfRequest> request)
       override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetUpdateGroupInfoResponse>>
   co_getUpdateGroupInfoInVrf(
       std::unique_ptr<
@@ -396,7 +400,7 @@ class BgpServiceBase
    * List every VRF known to the RIB or PeerManager. Reads each module on its
    * own event base and merges the results by VRF ID.
    */
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TGetVrfsResponse>>
   co_getVrfs(
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TGetVrfsRequest>
@@ -404,35 +408,36 @@ class BgpServiceBase
 
   /* ====== End of VRF aware ====== */
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getRibEntriesForCommunities(
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi,
       std::unique_ptr<std::vector<std::string>> communities) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getRibPrefix(std::unique_ptr<std::string> prefix) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TRibEntry>>>
   co_getRibSubprefixes(std::unique_ptr<std::string> prefix) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TEntryStats>>
   co_getEntryStats() override;
 
   /**
    * [Route Filter Policy]
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TResult>>
   co_setRouteFilterPolicy(
       std::unique_ptr<rib_policy::TRouteFilterPolicy> policy) override;
 
-  folly::coro::Task<std::unique_ptr<rib_policy::TRouteFilterPolicy>>
+  folly::coro::movable_task<std::unique_ptr<rib_policy::TRouteFilterPolicy>>
   co_getRouteFilterPolicy() override;
 
-  folly::coro::Task<void> co_clearRouteFilterPolicy() override;
+  folly::coro::movable_task<void> co_clearRouteFilterPolicy() override;
 
   /*
    * [Watchdog]
@@ -444,15 +449,16 @@ class BgpServiceBase
   /*
    * [Nexthop Info]
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::TNexthopInfo>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::TNexthopInfo>>
   co_getNexthopInfoForNexthop(std::unique_ptr<std::string> nexthop) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::TNexthopInfo>>>
   co_getNexthopInfos(
       std::unique_ptr<std::vector<std::string>> nexthops) override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TAttributeStats>>
   co_getAttributeStatsFiltered(
       std::unique_ptr<
@@ -472,7 +478,7 @@ class BgpServiceBase
 
   void clearProfilerStats() override;
 
-  folly::coro::Task<void> co_clearCounters(
+  folly::coro::movable_task<void> co_clearCounters(
       std::unique_ptr<std::vector<std::string>> peers) override;
 
   /**
@@ -481,7 +487,8 @@ class BgpServiceBase
    * Run all registered health checks and return a comprehensive
    * health report.
    */
-  folly::coro::Task<std::unique_ptr<neteng::fboss::bgp::thrift::THealthReport>>
+  folly::coro::movable_task<
+      std::unique_ptr<neteng::fboss::bgp::thrift::THealthReport>>
   co_getHealthReport() override;
 
   // Get running config
@@ -497,30 +504,30 @@ class BgpServiceBase
   void getPolicyConfig(std::string& configStr) override;
 
   // bgp summary
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::TBgpSession>>>
   co_getBgpSessions() override;
 
   // bgp stream summary
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<neteng::fboss::bgp::thrift::TBgpStreamSession>>>
   co_getBgpStreamSessions() override;
 
   // bgp neighbors
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::TBgpSession>>>
   co_getBgpNeighbors(
       std::unique_ptr<std::vector<std::string>> peerAddresses) override;
 
   // bgp neighbors from session (coro)
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::TBgpSession>>>
   co_getBgpNeighborsFromSession(
       std::unique_ptr<std::string> peerId,
       std::unique_ptr<std::string> sessionBgpId) override;
 
   // hold timer info
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<std::vector<neteng::fboss::bgp::thrift::THoldTimerInfo>>>
   co_getHoldTimers(
       std::unique_ptr<std::vector<std::string>> peerAddresses) override;
@@ -530,25 +537,25 @@ class BgpServiceBase
       neteng::fboss::bgp::thrift::TBgpLocalConfig& retConfig) override;
 
   // bgp prefilter-received
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPrefilterReceivedNetworks(std::unique_ptr<std::string> peer) override;
 
   // bgp prefilter-received with add path
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPrefilterReceivedNetworks2(std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPrefilterReceivedNetworksFromSession(
       std::unique_ptr<std::string> peer,
       std::unique_ptr<std::string> sessionBgpId) override;
 
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPrefilterReceivedNetworksFromSession2(
@@ -556,25 +563,25 @@ class BgpServiceBase
       std::unique_ptr<std::string> sessionBgpId) override;
 
   // bgp postfilter-received
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPostfilterReceivedNetworks(std::unique_ptr<std::string> peer) override;
 
   // bgp postfilter-received with add path
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPostfilterReceivedNetworks2(std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPostfilterReceivedNetworksFromSession(
       std::unique_ptr<std::string> peer,
       std::unique_ptr<std::string> sessionBgpId) override;
 
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPostfilterReceivedNetworksFromSession2(
@@ -582,27 +589,27 @@ class BgpServiceBase
       std::unique_ptr<std::string> sessionBgpId) override;
 
   // bgp prefilter-advertised
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPrefilterAdvertisedNetworks(std::unique_ptr<std::string> peer) override;
 
   // bgp prefilter-advertised with add path
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPrefilterAdvertisedNetworks2(
       std::unique_ptr<std::string> peer) override;
 
   // bgp postfilter-advertised
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpPath>>>
   co_getPostfilterAdvertisedNetworks(
       std::unique_ptr<std::string> peer) override;
 
   // bgp postfilter-advertised with add path
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getPostfilterAdvertisedNetworks2(
@@ -617,7 +624,7 @@ class BgpServiceBase
    * Hops onto the PeerManager event base once per peer rather than once for
    * the whole scan, so a wide request cannot monopolize that event base.
    */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TRejectedNetworksSummaryResponse>>
   co_getRejectedNetworksSummary(
       std::unique_ptr<
@@ -625,14 +632,14 @@ class BgpServiceBase
           request) override;
 
   /* As above, plus the per-(prefix, policy) breakdown. */
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TRejectedNetworksDetailsResponse>>
   co_getRejectedNetworksDetails(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TRejectedNetworksRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpPath>>>>
   co_getSubscriberNetworkInfo(
@@ -640,7 +647,7 @@ class BgpServiceBase
       std::unique_ptr<std::string> policy_type) override;
 
   // used by fbossdeploy
-  folly::coro::Task<std::unique_ptr<std::map<
+  folly::coro::movable_task<std::unique_ptr<std::map<
       facebook::neteng::fboss::bgp_attr::TIpPrefix,
       facebook::neteng::fboss::bgp::thrift::TBgpNetwork>>>
   co_getAdvertisedNetworksFiltered(
@@ -649,25 +656,25 @@ class BgpServiceBase
           prefixes) override;
 
   // used by fcr
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpNetwork>>>
   co_getReceivedNetworks(std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       std::vector<facebook::neteng::fboss::bgp::thrift::TBgpNetwork>>>
   co_getAdvertisedNetworks(std::unique_ptr<std::string> peer) override;
 
   // used by fboss/bgp/consistency_check
-  folly::coro::Task<void> co_shutdownSession(
+  folly::coro::movable_task<void> co_shutdownSession(
       std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<void> co_restartSession(
+  folly::coro::movable_task<void> co_restartSession(
       std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<void> co_startSession(
+  folly::coro::movable_task<void> co_startSession(
       std::unique_ptr<std::string> peer) override;
 
-  folly::coro::Task<void> co_clearBgpNeighbor(
+  folly::coro::movable_task<void> co_clearBgpNeighbor(
       std::unique_ptr<std::string> peer,
       facebook::neteng::fboss::bgp::thrift::ClearBgpNeighborDirection direction,
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi) override;
@@ -678,7 +685,7 @@ class BgpServiceBase
    * facebook-thrift-handler-direct-call forbids direct invocation of
    * generated handler methods).
    */
-  folly::coro::Task<void> co_clearBgpNeighborImpl(
+  folly::coro::movable_task<void> co_clearBgpNeighborImpl(
       std::unique_ptr<std::string> peer,
       facebook::neteng::fboss::bgp::thrift::ClearBgpNeighborDirection direction,
       facebook::neteng::fboss::bgp_attr::TBgpAfi afi);
@@ -696,25 +703,25 @@ class BgpServiceBase
       std::function<void(folly::CIDRNetwork)> fnNetwork,
       std::function<void(folly::IPAddress)> fnIpaddress);
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::fboss::bgp::thrift::TAttributeStats>>
   co_getAttributeStats() override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetDeduplicatorStatsResponse>>
   co_getDeduplicatorStats(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetDeduplicatorStatsRequest>
           request) override;
 
-  folly::coro::Task<std::unique_ptr<
+  folly::coro::movable_task<std::unique_ptr<
       facebook::neteng::fboss::bgp::thrift::TGetAdjRibStatsResponse>>
   co_getAdjRibStats(
       std::unique_ptr<
           facebook::neteng::fboss::bgp::thrift::TGetAdjRibStatsRequest> request)
       override;
 
-  folly::coro::Task<
+  folly::coro::movable_task<
       std::unique_ptr<facebook::neteng::routing::policy::thrift::TPolicyStats>>
   co_getPolicyStats() override;
 
@@ -825,7 +832,7 @@ class BgpServiceBase
    * event base does not answer in time. @method names the RPC in errors.
    */
   template <typename Read>
-  folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+  folly::coro::movable_task<std::invoke_result_t<Read&, VrfId>>
   co_readInRibVrf(std::string_view method, VrfId vrfId, Read read);
 
   /*
@@ -833,7 +840,7 @@ class BgpServiceBase
    * selected by @vrfId. Raises TVrfError when that VRF does not exist.
    */
   template <typename Read>
-  folly::coro::Task<std::invoke_result_t<Read&, VrfId>>
+  folly::coro::movable_task<std::invoke_result_t<Read&, VrfId>>
   co_readInPeerManagerVrf(std::string_view method, VrfId vrfId, Read read);
 
   /* ====== End of VRF aware ====== */
@@ -847,7 +854,7 @@ class BgpServiceBase
    * client unchanged.
    */
   template <typename Read>
-  folly::coro::Task<std::invoke_result_t<Read&>> co_runVrfRead(
+  folly::coro::movable_task<std::invoke_result_t<Read&>> co_runVrfRead(
       std::string_view method,
       VrfId vrfId,
       folly::EventBase& evb,
@@ -949,7 +956,7 @@ struct RejectedNetworksWalk {
  * The getRejectedNetworks* handlers pass kPeerMgrThriftHandlerTimeout; the
  * timeout is a parameter so a test can drive a wedged event base.
  */
-folly::coro::Task<void> co_walkRejectedNetworkPeers(
+folly::coro::movable_task<void> co_walkRejectedNetworkPeers(
     PeerManagerBase& peerMgr,
     const std::vector<nettools::bgplib::BgpPeerId>& peerIds,
     const RejectedNetworksWalk& walk,

@@ -108,7 +108,7 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
    * blocking the EventBase thread in the destructor.
    * @return: Task<void> to be co_awaited by the caller.
    */
-  folly::coro::Task<void> drainAsyncScope();
+  folly::coro::movable_task<void> drainAsyncScope();
 
   AdjRibOutGroup(const AdjRibOutGroup&) = delete;
   AdjRibOutGroup& operator=(const AdjRibOutGroup&) = delete;
@@ -563,7 +563,8 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
    * state_ is expected to be UNINITIALIZED whenever this task starts;
    * cancellation handles a queued task whose group is superseded first.
    */
-  folly::coro::Task<void> buildAndScheduleSendInitialDumpFromShadowRib();
+  folly::coro::movable_task<void>
+  buildAndScheduleSendInitialDumpFromShadowRib();
 
   /*
    * Re-evaluate all ShadowRib entries with the current egress policy.
@@ -690,7 +691,7 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
   /*
    * Build and send BGP UPDATE messages from group packing list
    */
-  folly::coro::Task<void> buildAndSendGroupBgpMessages() noexcept;
+  folly::coro::movable_task<void> buildAndSendGroupBgpMessages() noexcept;
 
   /*
    * Return whether any in-sync peer still owes one of the group's egress
@@ -727,7 +728,7 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
    * the number of EoR PDUs accepted for delivery (one per AFI distributed) so
    * the caller can fold it into its BGP message count.
    */
-  folly::coro::Task<uint32_t> distributePendingEoRs() noexcept;
+  folly::coro::movable_task<uint32_t> distributePendingEoRs() noexcept;
 
   /*
    * Try to insert withdrawal for a prefix in the group's packing list
@@ -777,7 +778,7 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
    * Sets bits for pending pushes, schedules deferred coros, waits for
    * completion
    */
-  folly::coro::Task<void> distributeMessageToInSyncPeers(
+  folly::coro::movable_task<void> distributeMessageToInSyncPeers(
       const std::shared_ptr<nettools::bgplib::BgpUpdate2>& message,
       const std::shared_ptr<const BgpPath>& postOutAttrs,
       nettools::bgplib::BgpUpdateAfi afi,
@@ -799,7 +800,7 @@ class AdjRibOutGroup : public std::enable_shared_from_this<AdjRibOutGroup> {
   /*
    * Wait for all pending pushes to complete (all bits clear)
    */
-  folly::coro::Task<void> waitForAllPendingPushes() noexcept;
+  folly::coro::movable_task<void> waitForAllPendingPushes() noexcept;
 
   /*
    * Pack prefixes into BgpUpdate2 thrift collection.

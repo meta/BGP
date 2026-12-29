@@ -91,7 +91,7 @@ void AdjRibStats::decrementPreInPrefixCount(const folly::CIDRNetwork& prefix) {
   PeerStats::setTotalGoldenVipPrefixes(AdjRibPrefixSet::get()->goldenVipSize());
 }
 
-folly::coro::Task<void> AdjRib::sendRibInAnnouncement(
+folly::coro::movable_task<void> AdjRib::sendRibInAnnouncement(
     const PrefixPathIds& pfxPathIds,
     const std::shared_ptr<const BgpPath>& attrs) noexcept {
   if (!pfxPathIds.empty()) {
@@ -112,7 +112,7 @@ folly::coro::Task<void> AdjRib::sendRibInAnnouncement(
   }
 }
 
-folly::coro::Task<void> AdjRib::sendRibInWithdrawal(
+folly::coro::movable_task<void> AdjRib::sendRibInWithdrawal(
     const PrefixPathIds& pfxPathIds) noexcept {
   if (!pfxPathIds.empty()) {
     RibInWithdrawal withdrawal(
@@ -131,7 +131,7 @@ folly::coro::Task<void> AdjRib::sendRibInWithdrawal(
   }
 }
 
-folly::coro::Task<void> AdjRib::processPeerMessageLoop(
+folly::coro::movable_task<void> AdjRib::processPeerMessageLoop(
     std::shared_ptr<folly::coro::Baton> terminateBaton) noexcept {
   /*
    * SCOPE_EXIT runs unconditionally — on normal loop exit, cancellation
@@ -156,7 +156,7 @@ folly::coro::Task<void> AdjRib::processPeerMessageLoop(
 
   auto overload = folly::overload(
       [this](std::shared_ptr<const BgpUpdate2> const& update)
-          -> folly::coro::Task<bool> {
+          -> folly::coro::movable_task<bool> {
         /*
          * Acquire semaphore before modifying trees.
          * SCOPE_EXIT guarantees release even if an exception is thrown,
@@ -170,7 +170,7 @@ folly::coro::Task<void> AdjRib::processPeerMessageLoop(
         co_await processPeerUpdate(*update);
         co_return false;
       },
-      [this](BgpEndOfRib eor) -> folly::coro::Task<bool> {
+      [this](BgpEndOfRib eor) -> folly::coro::movable_task<bool> {
         // Acquire semaphore before modifying trees
         co_await waitForTreeAccessSemaphore();
         SCOPE_EXIT {
@@ -180,13 +180,13 @@ folly::coro::Task<void> AdjRib::processPeerMessageLoop(
         co_await processPeerEoR(std::move(eor));
         co_return false;
       },
-      [this](BgpRouteRefresh routeRefresh) -> folly::coro::Task<bool> {
+      [this](BgpRouteRefresh routeRefresh) -> folly::coro::movable_task<bool> {
         // No tree modification, no semaphore needed
         processPeerRouteRefresh(routeRefresh);
         co_return false;
       },
-      [this](
-          FiberBgpPeer::BgpSessionStop sessionStop) -> folly::coro::Task<bool> {
+      [this](FiberBgpPeer::BgpSessionStop sessionStop)
+          -> folly::coro::movable_task<bool> {
         /*
          * Acquire semaphore before modifying trees (this call can clear stale
          * routes)
@@ -356,7 +356,7 @@ bool AdjRib::canAddRibInEntry(
   return true;
 }
 
-folly::coro::Task<void> AdjRib::sendRibInUpdates(
+folly::coro::movable_task<void> AdjRib::sendRibInUpdates(
     const PrefixPathIds& withdrawnPfxPathIds,
     const folly::F14NodeMap<std::shared_ptr<const BgpPath>, PrefixPathIds>&
         groupAnnouncedPrefixes) {
@@ -481,7 +481,7 @@ uint32_t AdjRib::maybeAnnouncePrefix(
   }
 }
 
-folly::coro::Task<void> AdjRib::processPeerAnnounced(
+folly::coro::movable_task<void> AdjRib::processPeerAnnounced(
     const std::vector<nettools::bgplib::RiggedIPPrefix>& prefixes,
     const std::shared_ptr<BgpPath>& attrs) noexcept {
   // NOTE: Shallow hashing just using pointer not contents of BgpPath
@@ -664,7 +664,7 @@ void AdjRib::promoteStaleRibInEntryIfExistsInPlace(
   }
 }
 
-folly::coro::Task<void> AdjRib::processPeerWithdrawn(
+folly::coro::movable_task<void> AdjRib::processPeerWithdrawn(
     const std::vector<nettools::bgplib::RiggedIPPrefix>& prefixes) noexcept {
   PrefixPathIds pfxPathIds;
   for (const auto& rigPrefix : prefixes) {
@@ -742,7 +742,7 @@ void AdjRib::processWithdrawnPrefixRibInEntry(
  *
  * @param update BGP update message, parsed into thrift format.
  */
-folly::coro::Task<void> AdjRib::processPeerUpdate(
+folly::coro::movable_task<void> AdjRib::processPeerUpdate(
     const nettools::bgplib::BgpUpdate2& update) noexcept {
   XLOGF(
       DBG3,
@@ -825,7 +825,7 @@ folly::coro::Task<void> AdjRib::processPeerUpdate(
   }
 }
 
-folly::coro::Task<void> AdjRib::processPeerEoR(
+folly::coro::movable_task<void> AdjRib::processPeerEoR(
     const nettools::bgplib::BgpEndOfRib& eor) noexcept {
   /*
    * EoR is piped to AdjRib and then back to PeerManagerBase to make sure
@@ -1140,7 +1140,7 @@ std::optional<RibInWithdrawal> AdjRib::collectStaleRoutes(
       pfxPathIds);
 }
 
-folly::coro::Task<void> AdjRib::pushStaleWithdrawal(
+folly::coro::movable_task<void> AdjRib::pushStaleWithdrawal(
     RibInWithdrawal withdrawal) noexcept {
   co_await ribInQ_.nonCancellablePush(std::move(withdrawal));
 }
@@ -1162,7 +1162,7 @@ void AdjRib::schedulePendingRibInPush(RibInWithdrawal withdrawal) noexcept {
           .start());
 }
 
-folly::coro::Task<void> AdjRib::cleanupStaleRoutes(
+folly::coro::movable_task<void> AdjRib::cleanupStaleRoutes(
     bool isGrHelperMode) noexcept {
   if (auto withdrawal = collectStaleRoutes(isGrHelperMode)) {
     co_await pushStaleWithdrawal(std::move(*withdrawal));
@@ -1176,7 +1176,7 @@ folly::coro::Task<void> AdjRib::cleanupStaleRoutes(
  * Pass 1: Collect all stale entries (prefix + pathId)
  * Pass 2: Process deletions and clear entries
  */
-folly::coro::Task<void> AdjRib::cleanupStaleRoutesInPlace(
+folly::coro::movable_task<void> AdjRib::cleanupStaleRoutesInPlace(
     bool isGrHelperMode) noexcept {
   // Early exit if no stale entries exist
   if (staleEntryCount_ == 0) {
@@ -1657,7 +1657,7 @@ bool AdjRib::blockedByIngressRouteFilter(
   return false;
 }
 
-folly::coro::Task<void> AdjRib::processAdjRibReEvaluationForSafeMode() {
+folly::coro::movable_task<void> AdjRib::processAdjRibReEvaluationForSafeMode() {
   if (!goldenPrefixPolicy_) {
     XLOG(WARNING, "No golden prefix policy found. Skipping re-evaluation.");
     co_return;
@@ -1694,7 +1694,7 @@ folly::coro::Task<void> AdjRib::processAdjRibReEvaluationForSafeMode() {
 }
 
 template <typename Coro>
-folly::coro::Task<void> AdjRib::forEachAdjRibInEntry(
+folly::coro::movable_task<void> AdjRib::forEachAdjRibInEntry(
     Coro&& coroutine,
     bool evaluateStale) {
   if (evaluateStale) {
@@ -1747,8 +1747,8 @@ folly::coro::Task<void> AdjRib::forEachAdjRibInEntry(
   }
 }
 
-folly::coro::Task<void> AdjRib::reEvaluateAdjRibEntriesWithUpdatedPolicy(
-    bool evaluateStale) {
+folly::coro::movable_task<void>
+AdjRib::reEvaluateAdjRibEntriesWithUpdatedPolicy(bool evaluateStale) {
   PrefixPathIds withdrawnPfxPathIds;
   folly::F14NodeMap<std::shared_ptr<const BgpPath>, PrefixPathIds>
       groupAnnouncedPrefixes;
@@ -1764,7 +1764,7 @@ folly::coro::Task<void> AdjRib::reEvaluateAdjRibEntriesWithUpdatedPolicy(
   co_await forEachAdjRibInEntry(
       [&](const folly::CIDRNetwork& prefix,
           uint32_t pathId,
-          AdjRibEntry* adjRibEntry) -> folly::coro::Task<void> {
+          AdjRibEntry* adjRibEntry) -> folly::coro::movable_task<void> {
         // Re-evaluate policy for this prefix
         auto preInAttrs = adjRibEntry->getPreIn();
         auto postConfigInAttrs =
@@ -1801,7 +1801,8 @@ folly::coro::Task<void> AdjRib::reEvaluateAdjRibEntriesWithUpdatedPolicy(
   }
 }
 
-folly::coro::Task<void> AdjRib::processAdjRibReEvaluationForPolicyChange() {
+folly::coro::movable_task<void>
+AdjRib::processAdjRibReEvaluationForPolicyChange() {
   /*
    * Acquire semaphore to block peer message processing
    * SCOPE_EXIT guarantees release even if an exception is thrown,
@@ -1824,7 +1825,7 @@ folly::coro::Task<void> AdjRib::processAdjRibReEvaluationForPolicyChange() {
   co_await reEvaluateAdjRibEntriesWithUpdatedPolicy(true /* evaluateStale */);
 }
 
-folly::coro::Task<void> AdjRib::waitForTreeAccessSemaphore() {
+folly::coro::movable_task<void> AdjRib::waitForTreeAccessSemaphore() {
   if (enableDynamicPolicyEvaluation_) {
     co_await treeAccessSemaphore_->co_wait();
   }
@@ -1837,7 +1838,7 @@ void AdjRib::signalTreeAccessSemaphore() {
   }
 }
 
-folly::coro::Task<void> AdjRib::processAdjRibReEvaluation(
+folly::coro::movable_task<void> AdjRib::processAdjRibReEvaluation(
     RibPauseResumeCause cause) {
   switch (cause) {
     case RibPauseResumeCause::SAFE_MODE:

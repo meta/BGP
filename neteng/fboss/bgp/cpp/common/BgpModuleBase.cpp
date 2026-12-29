@@ -54,7 +54,7 @@ std::thread BgpModuleBase::runInThread() {
 /**
  * @brief Coroutine to periodically update heartbeat counter
  */
-folly::coro::Task<void> BgpModuleBase::heartbeatLoop() noexcept {
+folly::coro::movable_task<void> BgpModuleBase::heartbeatLoop() noexcept {
   auto heartbeatKey = fmt::format("bgpd.heartbeat.{}", moduleName_);
 
   // initialize heartbeat counter to 0

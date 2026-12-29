@@ -57,7 +57,7 @@ class NexthopHandler : public BgpModuleBase {
    * @brief Routine to continuously handle stream responses from client_'s
    * co_streamNextHopStatus call
    */
-  folly::coro::Task<void> handleNextHopStatusStreamRoutine();
+  folly::coro::movable_task<void> handleNextHopStatusStreamRoutine();
 
   void run() noexcept override;
   void stop() noexcept override;
@@ -67,7 +67,7 @@ class NexthopHandler : public BgpModuleBase {
    * @brief Process stream updates from the AsyncGenerator
    * @param asyncGen The AsyncGenerator containing stream updates
    */
-  folly::coro::Task<void> handleStream(
+  folly::coro::movable_task<void> handleStream(
       folly::coro::AsyncGenerator<openr::thrift::StreamNextHopStatusResponse&&>
           asyncGen);
 
@@ -75,7 +75,7 @@ class NexthopHandler : public BgpModuleBase {
    * @brief Process nexthop status updates from the OpenR FIB agent
    * @param response The response containing nexthop status updates
    */
-  folly::coro::Task<void> co_processUpdates(
+  folly::coro::movable_task<void> co_processUpdates(
       const openr::thrift::StreamNextHopStatusResponse& response);
 
   /**
@@ -91,7 +91,7 @@ class NexthopHandler : public BgpModuleBase {
   /**
    * Update nexthop cache and push changed statuses to ribInQ.
    */
-  folly::coro::Task<void> co_updateCacheAndNotifyRib(
+  folly::coro::movable_task<void> co_updateCacheAndNotifyRib(
       const std::vector<NexthopStatus>& updates);
 
   // Shared pointer to the NexthopCache to update

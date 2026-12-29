@@ -27,15 +27,16 @@ namespace facebook::bgp {
  * Helper macro to create a coroutine function based on a function in
  * BgpModuleBase. The coroutine would be scheduled on evb_.
  */
-#define MAKE_CORO_FUNCTION(function)                                        \
-  template <typename... Args>                                               \
-  auto co_##function(Args&&... args)                                        \
-      -> folly::coro::Task<decltype(function(std::declval<Args>()...))> {   \
-    auto task = [&]()                                                       \
-        -> folly::coro::Task<decltype(function(std::declval<Args>()...))> { \
-      co_return function(std::forward<Args>(args)...);                      \
-    };                                                                      \
-    co_return co_await co_withExecutor(&evb_, task());                      \
+#define MAKE_CORO_FUNCTION(function)                                  \
+  template <typename... Args>                                         \
+  auto co_##function(Args&&... args)                                  \
+      -> folly::coro::movable_task<decltype(function(                 \
+          std::declval<Args>()...))> {                                \
+    auto task = [&]() -> folly::coro::movable_task<decltype(function( \
+                          std::declval<Args>()...))> {                \
+      co_return function(std::forward<Args>(args)...);                \
+    };                                                                \
+    co_return co_await co_withExecutor(&evb_, task());                \
   }
 
 /*
@@ -79,7 +80,7 @@ class BgpModuleBase : public boost::noncopyable {
   /**
    * @brief Coroutine to periodically update heartbeat counter
    */
-  folly::coro::Task<void> heartbeatLoop() noexcept;
+  folly::coro::movable_task<void> heartbeatLoop() noexcept;
 
 /*
  * per class placeholder for test code injection

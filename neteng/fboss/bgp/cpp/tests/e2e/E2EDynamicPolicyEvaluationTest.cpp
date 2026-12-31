@@ -35,6 +35,12 @@
  * Real: RIB, PeerManagerBase, AdjRib, PolicyManager, BgpServiceBB
  */
 
+#include <map>
+#include <string>
+#include <vector>
+
+#include <fmt/core.h>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <folly/coro/BlockingWait.h>
@@ -44,6 +50,7 @@
 
 #include "neteng/fboss/bgp/cpp/BgpServiceBB.h"
 #include "neteng/fboss/bgp/cpp/config/ConfigManager.h"
+#include "neteng/fboss/bgp/cpp/tests/AdjRibOutUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/PolicyUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/RetryUtils.h"
 #include "neteng/fboss/bgp/cpp/tests/Utils.h"
@@ -51,6 +58,7 @@
 #include "neteng/fboss/bgp/if/gen-cpp2/TBgpService.h"
 
 using namespace facebook::bgp;
+using testing::UnorderedElementsAre;
 
 namespace facebook::bgp {
 
@@ -60,6 +68,10 @@ constexpr auto kDrainPolicyName = "DRAIN_POLICY";
 constexpr auto kUndrainPolicyName = "UNDRAIN_POLICY";
 constexpr auto kTagPolicyName = "TAG_POLICY";
 constexpr auto kTagCommunity = "12345:1";
+
+std::string withTag(const std::string& route) {
+  return fmt::format("{} {}", route, kTagCommunity);
+}
 
 } // namespace
 
@@ -597,6 +609,52 @@ class E2EDynamicPolicyEvaluationUpdateGroupTest
 
     setPolicyConfig(policies);
   }
+
+  /*
+   * List what a peer receives until its queue stays empty: each route with its
+   * communities, each withdrawn route and each EoR. Wait until there are at
+   * least expectedCount of them.
+   *
+   * This lists routes, not UPDATE messages. The group sends its pending routes
+   * on one timer, and the RIB publishes a new route on another timer of the
+   * same length. If the RIB is first, both routes share one UPDATE.
+   */
+  std::vector<std::string> receiveAll(
+      const BgpPeerId& peerId,
+      const std::string& nexthop,
+      size_t expectedCount) {
+    std::vector<std::string> received;
+    WITH_RETRIES_N(30, {
+      for (const auto& msg : drainAllOutboundMessagesToOrderedVec(peerId)) {
+        if (msg.isEoR) {
+          received.emplace_back("EoR");
+        }
+        if (!msg.update) {
+          continue;
+        }
+        std::string communities;
+        for (const auto& community : *msg.update->attrs()->communities()) {
+          communities +=
+              fmt::format(" {}:{}", *community.asn(), *community.value());
+        }
+        for (const auto& prefix : getAnnouncedPrefixes(*msg.update)) {
+          EXPECT_TRUE(verifyRouteAttributes(
+              *msg.update,
+              nexthop,
+              /*expectedAsPath=*/"",
+              /*expectedCommunity=*/""));
+          received.push_back(
+              folly::IPAddress::networkToString(prefix) + communities);
+        }
+        for (const auto& prefix : getWithdrawnPrefixes(*msg.update)) {
+          received.push_back(
+              "withdrawn " + folly::IPAddress::networkToString(prefix));
+        }
+      }
+      EXPECT_EVENTUALLY_GE(received.size(), expectedCount);
+    });
+    return received;
+  }
 };
 
 /**
@@ -612,7 +670,9 @@ class E2EDynamicPolicyEvaluationUpdateGroupTest
  *     triggers group move to a new update group.
  * T2: Verify peer5 receives the first route (re-evaluated with TAG policy).
  * T3: Inject a second route.
- * T4: Verify peer5 receives the second route but does NOT receive EoR.
+ * T4: Verify peer5 receives both routes with the TAG policy, but no EoR.
+ *     Peer4 stays in the old group and gets nothing from the move.
+ * T5: Withdraw the first route. Verify both peers receive the withdrawal.
  */
 TEST_F(
     E2EDynamicPolicyEvaluationUpdateGroupTest,
@@ -633,10 +693,12 @@ TEST_F(
   EXPECT_TRUE(waitForEoR(peerId4));
   EXPECT_TRUE(waitForEoR(peerId5));
 
-  /* Inject first route from peer3 and verify propagation to peer5 */
+  /* Inject first route from peer3 and verify propagation to both peers */
   addRoute("v4", "10.0.0.0", 8, kPeerAddr3, "11.0.0.1", "65001");
   auto prefix1 = folly::IPAddress::createNetwork("10.0.0.0/8");
   ASSERT_TRUE(waitForRouteInShadowRib(prefix1));
+  EXPECT_TRUE(
+      verifyRouteAdd("v4", "10.0.0.0", 8, kPeerAddr4, kNextHopV4_4.str()));
   EXPECT_TRUE(
       verifyRouteAdd("v4", "10.0.0.0", 8, kPeerAddr5, kNextHopV4_5.str()));
 
@@ -651,19 +713,24 @@ TEST_F(
   auto prefix2 = folly::IPAddress::createNetwork("20.0.0.0/8");
   ASSERT_TRUE(waitForRouteInShadowRib(prefix2));
 
-  /*
-   * Drain peer5's queue and classify all messages. After the group move,
-   * peer5 should receive route updates (re-evaluated first route + second
-   * route) but NO EoR — the peer already sent EoR in the old group.
-   */
-  size_t updateCount = 0;
-  size_t eorCount = 0;
-  drainAndClassifyMessages(peerId5, updateCount, eorCount);
+  /* The re-evaluated first route and the second route, but no EoR */
+  EXPECT_THAT(
+      receiveAll(peerId5, kNextHopV4_5.str(), /*expectedCount=*/2),
+      UnorderedElementsAre(withTag("10.0.0.0/8"), withTag("20.0.0.0/8")));
 
-  EXPECT_EQ(updateCount, 2)
-      << "Peer5 should have received exactly 2 route updates";
-  EXPECT_EQ(eorCount, 0)
-      << "Peer5 should NOT have received EoR after group move";
+  /* Peer4 is still in the old group: only the second route, not tagged */
+  EXPECT_THAT(
+      receiveAll(peerId4, kNextHopV4_4.str(), /*expectedCount=*/1),
+      UnorderedElementsAre("20.0.0.0/8"));
+
+  /* Both groups still know that they sent the first route */
+  deleteRoute("v4", "10.0.0.0", 8, kPeerAddr3);
+  EXPECT_THAT(
+      receiveAll(peerId4, kNextHopV4_4.str(), /*expectedCount=*/1),
+      UnorderedElementsAre("withdrawn 10.0.0.0/8"));
+  EXPECT_THAT(
+      receiveAll(peerId5, kNextHopV4_5.str(), /*expectedCount=*/1),
+      UnorderedElementsAre("withdrawn 10.0.0.0/8"));
 }
 
 /**
@@ -678,14 +745,20 @@ TEST_F(
  * T1: Apply TAG policy to peer5 — moves to new group.
  * T2: Apply TAG policy to peer4 — moves to peer5's group.
  * T3: Inject a third route.
- * T4: Drain peer4's queue — verify 3 route updates (re-evaluated first +
- *     second from rib walk, plus third via CL) and 0 EoRs.
+ * T4: Verify peer4 receives all three routes with the TAG policy
+ *     (re-evaluated first + second from rib walk, plus third via CL), but no
+ *     EoR. Peer5 only gets the third one.
+ * T5: Inject a fourth route. Verify both peers receive it once.
  */
 TEST_F(
     E2EDynamicPolicyEvaluationUpdateGroupTest,
     SecondPeerMovesToExistingGroupWithoutEoR) {
-  bringUpPeer(kPeerAddr3);
+  /*
+   * Peer4 comes first and gets the first bit of the old group. Peer5 gets the
+   * same bit in the new group. So peer4 needs another bit when it moves there.
+   */
   bringUpPeer(kPeerAddr4);
+  bringUpPeer(kPeerAddr3);
   bringUpPeer(kPeerAddr5);
 
   BgpPeerId peerId3{kPeerAddr3, kPeerAddr3.asV4().toLongHBO()};
@@ -721,11 +794,14 @@ TEST_F(
   ASSERT_TRUE(waitForRouteInShadowRib(prefix2));
 
   /* Drain peer5's queue to confirm it moved successfully */
-  size_t p5Updates = 0;
-  size_t p5EoRs = 0;
-  drainAndClassifyMessages(peerId5, p5Updates, p5EoRs);
-  EXPECT_EQ(p5Updates, 2);
-  EXPECT_EQ(p5EoRs, 0);
+  EXPECT_THAT(
+      receiveAll(peerId5, kNextHopV4_5.str(), /*expectedCount=*/2),
+      UnorderedElementsAre(withTag("10.0.0.0/8"), withTag("20.0.0.0/8")));
+
+  /* Peer4 is still in the old group: only the second route, not tagged */
+  EXPECT_THAT(
+      receiveAll(peerId4, kNextHopV4_4.str(), /*expectedCount=*/1),
+      UnorderedElementsAre("20.0.0.0/8"));
 
   /* Move peer4 to peer5's group via the same TAG policy */
   auto result4 = setPeerPolicy(kPeerAddr4.str(), kTagPolicyName);
@@ -739,18 +815,27 @@ TEST_F(
   ASSERT_TRUE(waitForRouteInShadowRib(prefix3));
 
   /*
-   * Drain peer4's queue. It should receive:
-   * - 2 route updates from rib walk (re-evaluated first + second routes)
-   * - 1 route update from CL (third route)
-   * - 0 EoRs
+   * The first and the second route come from the rib walk (re-evaluated), the
+   * third one from the CL. No EoR.
    */
-  size_t p4Updates = 0;
-  size_t p4EoRs = 0;
-  drainAndClassifyMessages(peerId4, p4Updates, p4EoRs);
+  EXPECT_THAT(
+      receiveAll(peerId4, kNextHopV4_4.str(), /*expectedCount=*/3),
+      UnorderedElementsAre(
+          withTag("10.0.0.0/8"), withTag("20.0.0.0/8"), withTag("30.0.0.0/8")));
 
-  EXPECT_EQ(p4Updates, 3)
-      << "Peer4 should have received exactly 3 route updates";
-  EXPECT_EQ(p4EoRs, 0) << "Peer4 should NOT have received EoR after group move";
+  /* Peer5 was in this group before and gets nothing from the move of peer4 */
+  EXPECT_THAT(
+      receiveAll(peerId5, kNextHopV4_5.str(), /*expectedCount=*/1),
+      UnorderedElementsAre(withTag("30.0.0.0/8")));
+
+  /* Both are in one group now and still get new routes */
+  addRoute("v4", "40.0.0.0", 8, kPeerAddr3, "11.0.0.1", "65001");
+  EXPECT_THAT(
+      receiveAll(peerId4, kNextHopV4_4.str(), /*expectedCount=*/1),
+      UnorderedElementsAre(withTag("40.0.0.0/8")));
+  EXPECT_THAT(
+      receiveAll(peerId5, kNextHopV4_5.str(), /*expectedCount=*/1),
+      UnorderedElementsAre(withTag("40.0.0.0/8")));
 }
 
 } // namespace facebook::bgp

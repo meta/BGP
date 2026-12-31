@@ -1563,6 +1563,41 @@ TEST_F(
 }
 
 /*
+ * The same for a rib dump that is only buffered: it waits in the pending list
+ * of the VRF and is not scheduled yet. If it stays there, it runs after the
+ * re-evaluation, and the peer gets its EoRs twice.
+ */
+TEST_F(
+    GroupEgressPolicyReEvalExecution,
+    ProcessPeerEgressPolicyReEvaluation_CancelsBufferedRibDump) {
+  auto ctx = setUp(2);
+  sendInitialRibDump(ctx);
+  expectEventualStateOnEvb(ctx, makePeerId(0), PeerUpdateState::JOINED_RUNNING);
+  triggerDetachedBlockedFromJoinedOnEvb(ctx, makePeerId(1));
+  expectEventualStateOnEvb(
+      ctx, makePeerId(1), PeerUpdateState::DETACHED_BLOCKED);
+
+  auto detached = ctx.adjRibs.at(makePeerId(1));
+  auto& vrf = ctx.peerMgr->getDefaultVrf();
+  bool buffered{false};
+  bool stillBuffered{true};
+
+  /* All in one turn, so the list can't be worked off in between. */
+  ctx.peerMgr->getEventBase().runInEventBaseThreadAndWait([&]() {
+    vrf.maybeBufferRibDumpForDetachedPeer(detached);
+    buffered = vrf.getPendingRibDumpAdjRibs().contains(detached) &&
+        !detached->isRibDumpScheduled();
+    vrf.processDetachedPeerEgressPolicyReEvaluation(detached);
+    stillBuffered = vrf.getPendingRibDumpAdjRibs().contains(detached);
+  });
+  EXPECT_TRUE(buffered);
+  EXPECT_FALSE(stillBuffered);
+
+  realignPeerKeysToGroupsOnEvb(ctx);
+  tearDown(ctx);
+}
+
+/*
  * processDetachedPeerEgressPolicyReEvaluation reprocesses the rib dump: after
  * the group policy is retargeted to the accept-all modify policy, re-evaluating
  * the detached peer rebuilds its RIB-OUT so every route is advertised (up from
